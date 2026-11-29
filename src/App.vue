@@ -21,7 +21,7 @@ import StatisticsPage from "./components/StatisticsPage.vue";
 import CertificatePage from "./components/CertificatePage.vue";
 import { availableByType } from "./model";
 import { emptyCounts } from "./stickers";
-import type { OperationTarget, RewardPayload } from "./types";
+import type { OperationTarget, RewardPayload, OperationResult } from "./types";
 import CoverPage from "./components/CoverPage.vue";
 import KidsSettings from "./components/KidsSettings.vue";
 import LoginPrompt from "./components/LoginPrompt.vue";
@@ -43,6 +43,7 @@ import {
   status,
   lastError,
   currentTarget,
+  setActivePage,
   saveStatus,
   retryPersist,
   exportBackup,
@@ -66,18 +67,6 @@ const redeemId = ref("");
 const sheetTarget = ref<OperationTarget | null>(null);
 const redeemChildId = ref("");
 const historySticker = ref("");
-const sheetChild = computed(() =>
-  state.value.children.find((c) => c.id === sheetTarget.value?.childId),
-);
-const sheetPage = computed(() =>
-  sheetChild.value?.pages.find((p) => p.id === sheetTarget.value?.pageId),
-);
-const sheetPageNumber = computed(
-  () =>
-    (sheetChild.value?.pages.findIndex(
-      (p) => p.id === sheetTarget.value?.pageId,
-    ) ?? 0) + 1,
-);
 const redeemChild = computed(() =>
   state.value.children.find((c) => c.id === redeemChildId.value),
 );
@@ -89,13 +78,6 @@ watch(status, (s) => {
     rewardOpen.value = false;
     redeemId.value = "";
   }
-});
-const pageBalance = computed(() => {
-  const result = emptyCounts();
-  sheetPage.value?.slots.forEach((s) => {
-    if (s.state === "star") result[s.type || "yellow"]++;
-  });
-  return result;
 });
 const navigation: { id: View; label: string }[] = [
   { id: "book", label: "存折" },
@@ -234,6 +216,19 @@ const openSheet = async (mode: "reward" | "deduct"): Promise<void> => {
 const openReward = (): Promise<void> => openSheet("reward");
 const openDeduct = (): Promise<void> => openSheet("deduct");
 
+function showOperation(result: OperationResult, target: OperationTarget): void {
+  const child = activeChild.value;
+  if (child.id !== target.childId || !result.event) return;
+  const pageId = result.items.some((i) => i.pageId === target.pageId)
+    ? target.pageId
+    : result.items[0]?.pageId;
+  const index = child.pages.findIndex((p) => p.id === pageId);
+  if (index >= 0) setActivePage(index);
+  void nextTick(() => {
+    if (activeChild.value.id === target.childId)
+      bookRef.value?.showOperation(result.event!);
+  });
+}
 const stick = (payload: RewardPayload): void => {
   unlockAudio();
   if (!rewardOpen.value || !sheetTarget.value) return;
@@ -244,8 +239,10 @@ const stick = (payload: RewardPayload): void => {
   }
   rewardOpen.value = false;
   playStick(result.items.length);
-  bookRef.value?.animate(result.items, "reward");
-  notify(`已贴上 ${result.items.length} 颗星星`);
+  showOperation(result, sheetTarget.value);
+  notify(
+    `已贴上 ${result.items.length} 颗星星，共 ${new Set(result.items.map((i) => i.pageId)).size} 页`,
+  );
 };
 const deduct = (payload: RewardPayload): void => {
   unlockAudio();
@@ -257,8 +254,10 @@ const deduct = (payload: RewardPayload): void => {
   }
   rewardOpen.value = false;
   playDeduct();
-  bookRef.value?.animate(result.items, "deduct");
-  notify(`已扣除 ${result.items.length} 颗星星`);
+  showOperation(result, sheetTarget.value);
+  notify(
+    `已扣除 ${result.items.length} 颗星星，共 ${new Set(result.items.map((i) => i.pageId)).size} 页`,
+  );
 };
 const confirmRedeem = async (): Promise<void> => {
   unlockAudio();
@@ -311,48 +310,36 @@ const confirmRedeem = async (): Promise<void> => {
       <button class="btn" @click="retryInitialize">重试打开</button>
     </div>
     <template v-else>
-      <nav
-        :inert="rewardOpen || !!redeemWish"
-        class="app-nav"
-        aria-label="功能导航"
-      >
-        <button
-          v-for="item in navigation"
-          :key="item.id"
-          class="chip"
-          :class="{ active: view === item.id }"
-          @click="chooseView(item.id)"
-        >
-          {{ item.label }}</button
-        ><button
-          class="chip sound-toggle"
-          :aria-pressed="soundEnabled"
-          @click="setSoundEnabled(!soundEnabled)"
-        >
-          {{ soundEnabled ? "🔊 音效开" : "🔇 音效关" }}
-        </button>
-      </nav>
-      <div
-        class="save-bar"
-        :class="{ 'save-error': saveStatus.state === 'error' }"
-        role="status"
-      >
-        <span>{{
-          saveStatus.state === "saving"
-            ? "正在保存…"
-            : saveStatus.state === "error"
-              ? saveStatus.error
-              : "已保存"
-        }}</span
-        ><button
-          v-if="saveStatus.state === 'error'"
-          class="chip"
-          @click="retryPersist"
-        >
-          重试保存</button
-        ><button class="backup-button" @click="exportBackup">
-          导出完整备份
-        </button>
+      <header :inert="rewardOpen || !!redeemWish" class="app-toolbar">
+        <nav class="app-nav" aria-label="功能导航">
+          <button
+            v-for="item in navigation"
+            :key="item.id"
+            class="chip"
+            :class="{ active: view === item.id }"
+            @click="chooseView(item.id)"
+          >{{ item.label }}</button>
+        </nav>
+        <div class="toolbar-actions">
+          <span
+            class="save-indicator"
+            :class="{ saving: saveStatus.state === 'saving', failed: saveStatus.state === 'error' }"
+            role="status"
+            :title="saveStatus.state === 'error' ? saveStatus.error : '存折自动保存'"
+            :aria-label="saveStatus.state === 'saving' ? '正在保存' : saveStatus.state === 'error' ? '保存失败' : '已保存'"
+          ><i aria-hidden="true" /><span class="save-label">{{ saveStatus.state === 'saving' ? '保存中' : saveStatus.state === 'error' ? '保存失败' : '已保存' }}</span></span>
+          <button class="chip backup-button" aria-label="导出完整备份" title="导出完整 JSON 备份" @click="exportBackup">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4" /></svg>
+            导出备份
+          </button>
+          <button class="chip sound-toggle" :aria-pressed="soundEnabled" @click="setSoundEnabled(!soundEnabled)">
+            {{ soundEnabled ? "🔊 音效开" : "🔇 音效关" }}
+          </button>
+        </div>
+      </header>
+      <div v-if="saveStatus.state === 'error'" :inert="rewardOpen || !!redeemWish" class="save-error" role="alert">
+        <span>{{ saveStatus.error }}</span>
+        <button class="chip" @click="retryPersist">重试保存</button>
       </div>
       <CoverPage
         :inert="rewardOpen || !!redeemWish"
@@ -393,13 +380,8 @@ const confirmRedeem = async (): Promise<void> => {
       />
 
       <RewardSheet
-        v-if="rewardOpen && sheetChild && sheetPage"
-        :child-name="sheetChild.name"
-        :page-number="sheetPageNumber"
-        :remaining="
-          sheetPage.slots.filter((slot) => slot.state === 'empty').length
-        "
-        :available="pageBalance"
+        v-if="rewardOpen && sheetTarget"
+        :target="sheetTarget"
         :mode="rewardMode"
         @close="rewardOpen = false"
         @stick="stick"

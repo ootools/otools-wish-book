@@ -258,7 +258,7 @@ test("cancelled, failed and muted rewards cannot play a coin sequence", async ()
   await click("取消", document.querySelector("[role=dialog]"));
   assert.equal(audioProbe.nodes.length, beforeCancel);
   await click("＋ 奖励星星");
-  await input("#reward-count", 32);
+  await input("#reward-count", 1000);
   const invalidButton = buttons().find(
     (b) => b.textContent.trim() === "贴上星星",
   );
@@ -425,6 +425,164 @@ test("failed legacy migration cannot reopen an older cache for editing", async (
   assert.equal(store.activeChild.value.name, "待迁移的云端孩子");
   await store.setStorageMode("local");
   assert.equal(during, "error");
+});
+test("custom batch reward previews new pages and receipt navigation never rewards twice", async () => {
+  await store.setStorageMode("local");
+  const previous = JSON.parse(JSON.stringify(store.state.value));
+  try {
+    store.state.value = defaultState();
+    await store.persist();
+    await tick();
+    await click("存折", document.querySelector("nav"));
+    await click("＋ 奖励星星");
+    await click("自定义", document.querySelector("[role=dialog]"));
+    assert.equal(document.activeElement.id, "reward-count");
+    await input("#reward-count", 100);
+    const preview = document.querySelector('[aria-label="跨页操作预览"]');
+    assert.ok(preview);
+    assert.match(preview.textContent, /新增 1 页/);
+    assert.equal(preview.querySelectorAll("li").length, 4);
+    assert.equal(
+      store.activeChild.value.pages.length,
+      3,
+      "preview is read-only",
+    );
+    await click("贴上星星");
+    assert.equal(store.activeChild.value.pages.length, 4);
+    assert.equal(store.bookTotal.value, 100);
+    assert.equal(store.state.value.history.length, 1);
+    assert.equal(store.pageIndex.value, 0);
+    const receipt = document.querySelector('[aria-label="本次星星操作"]');
+    assert.ok(receipt);
+    assert.match(receipt.textContent, /100 颗/);
+    const audioBefore = audioProbe.nodes.length;
+    await click("第 4 页 +4", receipt);
+    assert.equal(store.pageIndex.value, 3);
+    assert.equal(document.querySelectorAll(".star-slot.just-stuck").length, 4);
+    assert.equal(store.state.value.history.length, 1);
+    assert.equal(audioProbe.nodes.length, audioBefore);
+    await store.initialize();
+    await tick();
+    assert.equal(store.bookTotal.value, 100);
+    assert.equal(store.state.value.history.length, 1);
+    await click("＋ 奖励星星");
+    await click("取消", document.querySelector("[role=dialog]"));
+    assert.equal(store.activeChild.value.pages.length, 4);
+  } finally {
+    store.state.value = previous;
+    await store.persist();
+    await tick();
+  }
+});
+test("custom batch deduction previews pages, preserves empty pages and blocks insufficient balance", async () => {
+  const previous = JSON.parse(JSON.stringify(store.state.value));
+  try {
+    store.state.value = defaultState();
+    store.reward(store.currentTarget(), {
+      count: 100,
+      type: "blue",
+      note: "批量预存",
+    });
+    store.setActivePage(3);
+    await tick();
+    await click("存折", document.querySelector("nav"));
+    await click("－ 扣除星星");
+    await click("蓝色星", document.querySelector("[role=dialog]"));
+    await click("自定义");
+    await input("#reward-count", 70);
+    const preview = document.querySelector('[aria-label="跨页操作预览"]');
+    assert.match(preview.textContent, /第 4 页/);
+    assert.equal(preview.querySelectorAll("li").length, 4);
+    await click("确认扣除");
+    assert.equal(store.bookBalance.value.blue, 30);
+    assert.equal(store.activeChild.value.pages.length, 4);
+    assert.equal(store.pageIndex.value, 3);
+    assert.equal(store.state.value.history.at(-1).items.length, 70);
+    const receipt = document.querySelector('[aria-label="本次星星操作"]');
+    await click("第 2 页 −32", receipt);
+    assert.equal(store.pageIndex.value, 1);
+    assert.equal(
+      document.querySelectorAll(".star-slot.just-deducted").length,
+      32,
+    );
+    await click("－ 扣除星星");
+    await click("蓝色星", document.querySelector("[role=dialog]"));
+    await input("#reward-count", 31);
+    const before = JSON.stringify(store.state.value);
+    assert.match(document.querySelector("[role=dialog]").textContent, /还差 1/);
+    assert.equal(
+      buttons().find((b) => b.textContent.trim() === "确认扣除").disabled,
+      true,
+    );
+    await click("取消", document.querySelector("[role=dialog]"));
+    assert.equal(JSON.stringify(store.state.value), before);
+    store.upsertChild({ name: "另一个孩子" });
+    await tick();
+    assert.equal(document.querySelector('[aria-label="本次星星操作"]'), null);
+  } finally {
+    store.state.value = previous;
+    await store.persist();
+    await tick();
+  }
+});
+test("full starting pages jump to the first affected page and obsolete receipts disappear", async () => {
+  const previous = JSON.parse(JSON.stringify(store.state.value));
+  try {
+    store.state.value = defaultState();
+    store.reward(store.currentTarget(), {
+      count: 32,
+      type: "yellow",
+      note: "已满",
+    });
+    await tick();
+    await click("存折", document.querySelector("nav"));
+    await click("＋ 奖励星星");
+    await input("#reward-count", 3);
+    await click("贴上星星");
+    assert.equal(store.pageIndex.value, 1);
+    assert.match(
+      document.querySelector('[aria-label="本次星星操作"]').textContent,
+      /第 2 页/,
+    );
+    const childId = store.activeChild.value.id;
+    store.upsertWish({
+      id: "receipt-wish",
+      name: "新心愿",
+      requirements: { yellow: 1 },
+    });
+    store.redeem("receipt-wish", childId);
+    await tick();
+    assert.ok(
+      document.querySelector('[aria-label="本次星星操作"]') === null,
+      "a later transaction invalidates old slot highlights",
+    );
+    await click("规则", document.querySelector("nav"));
+    await click("＋ 新增规则");
+    await input("#rule-name", "整月进步");
+    await input("#rule-count", 70);
+    await click("保存规则");
+    await click("存折", document.querySelector("nav"));
+    await click("＋ 奖励星星");
+    await click("整月进步 · 黄色星 × 70");
+    assert.equal(document.querySelector("#reward-count").value, "70");
+    assert.match(
+      document.querySelector('[aria-label="跨页操作预览"]').textContent,
+      /70 颗/,
+    );
+    await click("贴上星星");
+    assert.equal(store.state.value.history.at(-1).rule.count, 70);
+    const pageId = store.activePage.value.id;
+    const tabIndex = store.activeChild.value.pages.findIndex(
+      (p) => p.id === pageId,
+    );
+    store.removePage(tabIndex);
+    await tick();
+    assert.equal(document.querySelector('[aria-label="本次星星操作"]'), null);
+  } finally {
+    store.state.value = previous;
+    await store.persist();
+    await tick();
+  }
 });
 test("future cloud schema cannot fall back to a writable stale cache", async () => {
   cloud = { schemaVersion: 99 };

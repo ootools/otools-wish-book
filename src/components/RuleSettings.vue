@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { state, upsertRule, removeRule, reorderRule } from "../store";
+import { MAX_OPERATION_COUNT } from "../types";
 import type { RewardRule } from "../types";
 import { stickerLabel } from "../stickers";
 import StickerPicker from "./StickerPicker.vue";
@@ -100,13 +101,14 @@ function save() {
         </div>
         <StickerPicker v-model="draft.type" />
         <div class="field">
-          <label for="rule-count">奖励数量</label
+          <label for="rule-count"
+            >奖励数量（1–{{ MAX_OPERATION_COUNT }} 颗，支持跨页）</label
           ><input
             id="rule-count"
             v-model.number="draft.count"
             type="number"
             min="1"
-            max="32"
+            :max="MAX_OPERATION_COUNT"
           />
         </div>
         <label
@@ -120,7 +122,7 @@ function save() {
               !draft.name.trim() ||
               !Number.isInteger(draft.count) ||
               draft.count < 1 ||
-              draft.count > 32
+              draft.count > MAX_OPERATION_COUNT
             "
             @click="save"
           >

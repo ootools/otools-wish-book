@@ -85,7 +85,7 @@ test("each of the five sticker types has independent balance and provenance", ()
 
 test("reward and deduction reject partial, invalid and wrong-target transactions", () => {
   const { state, child, target } = fixture();
-  for (const count of [0, -1, 1.5, NaN, Infinity, 33]) {
+  for (const count of [0, -1, 1.5, NaN, Infinity, 1000]) {
     assert.equal(
       rewardStars(state, target, { type: "yellow", count, note: "x" }, NOW).ok,
       false,

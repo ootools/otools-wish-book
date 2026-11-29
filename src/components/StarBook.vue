@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, onBeforeUnmount, nextTick } from "vue";
+import { computed, ref, watch, onBeforeUnmount, nextTick } from "vue";
 import { playFlip } from "../audio";
 import { speakTotal } from "../speech";
 import { STICKERS, stickerLabel, totalCounts } from "../stickers";
@@ -12,6 +12,8 @@ import {
   setActivePage,
   bookTotal,
   bookBalance,
+  state,
+  status,
 } from "../store";
 import type { StickerItem, HistoryEvent } from "../types";
 import StickerIcon from "./StickerIcon.vue";
@@ -31,31 +33,76 @@ const animated = ref<number[]>([]),
   animation = ref(""),
   confirming = ref(false),
   speechError = ref("");
+const operation = ref<HistoryEvent | null>(null);
+const operationPages = computed(() => {
+  if (!operation.value || operation.value.childId !== activeChild.value.id)
+    return [];
+  const counts = new Map<string, number>();
+  for (const item of operation.value.items)
+    counts.set(item.pageId, (counts.get(item.pageId) || 0) + 1);
+  return [...counts].flatMap(([id, count]) => {
+    const page = activeChild.value.pages.find((p) => p.id === id);
+    return page ? [{ id, title: page.title, count }] : [];
+  });
+});
+let animationVersion = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
+function clearAnimation() {
+  animationVersion++;
+  if (timer) clearTimeout(timer);
+  animated.value = [];
+  flights.value = [];
+}
+function clearOperation() {
+  operation.value = null;
+  clearAnimation();
+}
+watch(() => activeChild.value.id, clearOperation);
+watch(state, clearOperation);
+watch(
+  () => state.value.history.at(-1)?.id,
+  (id) => {
+    if (operation.value && id !== operation.value.id) clearOperation();
+  },
+);
+watch(status, (s) => {
+  if (s !== "ready") clearOperation();
+});
 watch(
   () => activeChild.value.id + activePage.value.id,
   () => {
-    animated.value = [];
-    flights.value = [];
+    clearAnimation();
     confirming.value = false;
     speechError.value = "";
+    if (operation.value?.childId === activeChild.value.id)
+      animate(operation.value.items, operation.value.action, false);
   },
 );
-function animate(items: StickerItem[], action: HistoryEvent["action"]) {
+function animate(
+  items: StickerItem[],
+  action: HistoryEvent["action"],
+  fly = true,
+) {
+  const version = ++animationVersion;
   const target = activeChild.value.id + activePage.value.id;
   animated.value = items
     .filter((i) => i.pageId === activePage.value.id)
     .map((i) => i.slotIndex);
   animation.value = action;
   if (timer) clearTimeout(timer);
-  const clearAfter = action === "reward" ? 700 + items.length * 60 : 1000;
+  const clearAfter =
+    action === "reward" && fly ? 700 + animated.value.length * 60 : 1000;
   timer = setTimeout(() => {
     animated.value = [];
     flights.value = [];
   }, clearAfter);
-  if (action === "reward")
+  if (action === "reward" && fly)
     void nextTick(() => {
-      if (target !== activeChild.value.id + activePage.value.id) return;
+      if (
+        version !== animationVersion ||
+        target !== activeChild.value.id + activePage.value.id
+      )
+        return;
       const from = document
         .querySelector(".reward-trigger")
         ?.getBoundingClientRect();
@@ -85,7 +132,19 @@ function animate(items: StickerItem[], action: HistoryEvent["action"]) {
         });
     });
 }
-defineExpose({ animate });
+function showOperation(event: HistoryEvent) {
+  if (event.childId !== activeChild.value.id) return;
+  operation.value = event;
+  animate(event.items, event.action);
+}
+function viewOperationPage(id: string) {
+  const index = activeChild.value.pages.findIndex((p) => p.id === id);
+  if (index < 0) return;
+  if (index === pageIndex.value && operation.value)
+    animate(operation.value.items, operation.value.action, false);
+  else setActivePage(index);
+}
+defineExpose({ animate, showOperation });
 onBeforeUnmount(() => {
   if (timer) clearTimeout(timer);
 });
@@ -145,6 +204,36 @@ function speak() {
         取消
       </button>
     </div>
+    <section
+      v-if="operation && operationPages.length"
+      class="operation-receipt"
+      aria-label="本次星星操作"
+    >
+      <div>
+        <b
+          >已{{ operation.action === "reward" ? "奖励" : "扣除" }}
+          {{ operation.items.length }} 颗 · 涉及
+          {{ operationPages.length }} 页</b
+        ><button class="chip" @click="clearOperation">收起结果</button>
+      </div>
+      <p class="hint">
+        点击查看各页结果，不会重复{{
+          operation.action === "reward" ? "加星" : "扣星"
+        }}。
+      </p>
+      <div class="operation-pages">
+        <button
+          v-for="p in operationPages"
+          :key="p.id"
+          class="chip"
+          :class="{ active: p.id === activePage.id }"
+          @click="viewOperationPage(p.id)"
+        >
+          {{ p.title }} {{ operation.action === "reward" ? "+" : "−"
+          }}{{ p.count }}
+        </button>
+      </div>
+    </section>
     <div class="book-layout">
       <div class="grid-wrap book-main">
         <div class="grid-top">
@@ -185,7 +274,9 @@ function speak() {
             >
           </button>
         </div>
-        <p class="hint">奖励、扣除记在当前页；兑换可使用这本存折的所有页面。</p>
+        <p class="hint">
+          加扣星从当前页起跨页处理；空槽不足自动加页，扣除不足则整笔不执行。
+        </p>
       </div>
       <aside class="side-card">
         <div class="count-big">

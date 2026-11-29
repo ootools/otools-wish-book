@@ -390,41 +390,76 @@ svg { display: block; }
   height: auto;
   overflow: auto;
 }
+.app-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 22px 8px 34px;
+  flex-shrink: 0;
+  min-width: 0;
+}
 .app-nav {
   display: flex;
-  flex-wrap: wrap;
   gap: 6px;
-  padding: 10px 22px 6px 34px;
-  flex-shrink: 0;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
-.sound-toggle {
-  margin-left: auto;
+.app-nav .chip, .toolbar-actions .chip {
+  flex: none;
+  white-space: nowrap;
 }
-.save-bar {
+.toolbar-actions {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 24px 5px 36px;
-  font-size: 10px;
-  color: var(--text-2);
   flex-shrink: 0;
 }
-.save-bar > span {
-  flex: 1;
+.save-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.save-indicator i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #83ad88;
+  flex: none;
+}
+.save-indicator.saving i { background: #d5a449; }
+.save-indicator.failed { color: #9b392a; }
+.save-indicator.failed i { background: #b34e40; }
+.backup-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.backup-button svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .save-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 24px 6px 34px;
+  font-size: 12px;
   color: #9b392a;
   background: #fff0df;
-  padding-block: 6px;
-  font-size: 12px;
+  flex-shrink: 0;
 }
-.backup-button {
-  background: transparent;
-  border: 0;
-  text-decoration: underline;
-  cursor: pointer;
-  color: inherit;
-}
+.save-error > span { flex: 1; overflow-wrap: anywhere; }
+.save-error .chip { flex: none; }
 .sticker-icon {
   width: 26px;
   height: 26px;
@@ -846,18 +881,21 @@ summary:focus-visible {
   .certificate-controls .field {
     margin: 0;
   }
-  .app-nav {
-    padding-left: 20px;
+  .app-toolbar {
+    padding-inline: 20px;
+    gap: 10px;
   }
-  .save-bar {
-    padding-left: 20px;
-  }
+  .save-error { padding-inline: 20px; }
   .bottom-bar {
     flex-wrap: wrap;
     gap: 8px;
   }
 }
 @media (max-width: 520px) {
+  .app-toolbar { padding-inline: 16px; gap: 8px; }
+  .toolbar-actions { gap: 5px; }
+  .save-indicator:not(.failed) .save-label { display: none; }
+  .toolbar-actions .chip { padding-inline: 7px; }
   .metric-grid {
     grid-template-columns: repeat(3, 1fr);
   }
@@ -947,3 +985,12 @@ summary:focus-visible {
     animation: none !important;
   }
 }
+
+.allocation-preview { border:1px solid var(--pink-line); border-radius:12px; padding:10px; margin:12px 0; background:#fffdf9; font-size:12px; }
+.allocation-preview ul { max-height:120px; overflow:auto; padding-left:20px; margin-bottom:0; line-height:1.8; }
+.allocation-preview .hint { margin:6px 0; }
+.operation-receipt { flex:none; border:1px solid var(--pink-line); background:#fffaf0; border-radius:12px; padding:10px 12px; margin-bottom:10px; font-size:12px; }
+.operation-receipt > div:first-child { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.operation-receipt .hint { margin:4px 0; }
+.operation-pages { display:flex; gap:6px; overflow-x:auto; padding-bottom:3px; }
+.operation-pages button { white-space:nowrap; }

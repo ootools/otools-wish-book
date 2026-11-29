@@ -4,6 +4,7 @@ import {
   makePage,
   emptySlots,
   SLOT_COUNT,
+  MAX_OPERATION_COUNT,
 } from "./types.ts";
 import type {
   BookState,
@@ -15,6 +16,8 @@ import type {
   OperationTarget,
   RewardPayload,
   OperationResult,
+  StarOperationPlan,
+  OperationPagePlan,
   RewardRule,
   StickerCounts,
   Wish,
@@ -256,6 +259,76 @@ const fail = (error: string): OperationResult => ({
   items: [],
   error,
 });
+/** Pure allocation preview, shared by the dialog and atomic commit. */
+export function planStarOperation(
+  state: BookState,
+  target: OperationTarget,
+  payload: RewardPayload,
+  action: "reward" | "deduct",
+): StarOperationPlan {
+  const reject = (error: string): StarOperationPlan => ({
+    ok: false,
+    pages: [],
+    newPageCount: 0,
+    error,
+  });
+  const child = state.children.find((c) => c.id === target.childId);
+  const start = child?.pages.findIndex((p) => p.id === target.pageId) ?? -1;
+  if (!child || start < 0) return reject("孩子或页面已变化，请重新打开");
+  if (
+    !positive(payload.count) ||
+    payload.count > MAX_OPERATION_COUNT ||
+    !isStickerType(payload.type)
+  )
+    return reject(`请选择 1–${MAX_OPERATION_COUNT} 的整数数量及有效贴纸类型`);
+  const pages: OperationPagePlan[] = [];
+  let remaining = payload.count;
+  const order = [...child.pages.keys()]
+    .slice(start)
+    .concat([...child.pages.keys()].slice(0, start));
+  for (const index of order) {
+    if (!remaining) break;
+    const page = child.pages[index];
+    const indexes = page.slots
+      .flatMap((slot, i) =>
+        (
+          action === "reward"
+            ? slot.state === "empty"
+            : slot.state === "star" && (slot.type || "yellow") === payload.type
+        )
+          ? [i]
+          : [],
+      )
+      .slice(0, remaining);
+    if (indexes.length)
+      pages.push({
+        pageId: page.id,
+        pageIndex: index,
+        pageTitle: page.title,
+        slotIndexes: indexes,
+        isNew: false,
+      });
+    remaining -= indexes.length;
+  }
+  if (action === "deduct" && remaining)
+    return reject(
+      `整本存折所选贴纸不足，可用 ${payload.count - remaining} 颗，还差 ${remaining} 颗；本次不会扣除`,
+    );
+  let newPageCount = 0;
+  while (remaining > 0) {
+    const pageIndex = child.pages.length + newPageCount++;
+    const count = Math.min(remaining, SLOT_COUNT);
+    pages.push({
+      pageId: null,
+      pageIndex,
+      pageTitle: `第 ${pageIndex + 1} 页`,
+      slotIndexes: Array.from({ length: count }, (_, i) => i),
+      isNew: true,
+    });
+    remaining -= count;
+  }
+  return { ok: true, pages, newPageCount };
+}
 function transact(
   state: BookState,
   target: OperationTarget,
@@ -263,50 +336,33 @@ function transact(
   action: "reward" | "deduct",
   now: number,
 ): OperationResult {
-  const child = state.children.find((c) => c.id === target.childId);
-  const page = child?.pages.find((p) => p.id === target.pageId);
-  if (!child || !page) return fail("孩子或页面已变化，请重新打开");
-  if (
-    !positive(payload.count) ||
-    payload.count > SLOT_COUNT ||
-    !isStickerType(payload.type)
-  )
-    return fail("请选择有效的贴纸类型和整数数量");
-  const indexes = page.slots
-    .flatMap((s, i) =>
-      (
-        action === "reward"
-          ? s.state === "empty"
-          : s.state === "star" && (s.type || "yellow") === payload.type
-      )
-        ? [i]
-        : [],
-    )
-    .slice(0, payload.count);
-  if (indexes.length !== payload.count)
-    return fail(
-      action === "reward" ? "当前页空槽不足，请新增一页" : "当前页这种贴纸不足",
-    );
+  const plan = planStarOperation(state, target, payload, action);
+  if (!plan.ok) return fail(plan.error!);
+  const child = state.children.find((c) => c.id === target.childId)!;
+  // Nothing is mutated until the entire request has been validated.
+  for (const page of plan.pages)
+    if (page.isNew) child.pages.push(makePage(page.pageIndex));
   const id = makeId();
-  if (action === "reward")
-    indexes.forEach((i) => {
-      page.slots[i] = {
-        state: "star",
-        type: payload.type,
-        stickerId: makeId(),
-        sourceEventId: id,
-        note: payload.note,
-        at: now,
-      };
-    });
-  const items = indexes.map((i) => itemOf(page, i));
+  const items: StickerItem[] = [];
+  for (const allocation of plan.pages) {
+    const page = child.pages[allocation.pageIndex];
+    for (const index of allocation.slotIndexes) {
+      if (action === "reward")
+        page.slots[index] = {
+          state: "star",
+          type: payload.type,
+          stickerId: makeId(),
+          sourceEventId: id,
+          note: payload.note,
+          at: now,
+        };
+      items.push(itemOf(page, index));
+      if (action === "deduct") page.slots[index] = { state: "empty" };
+    }
+  }
   const event = eventOf(child, action, items, payload.note, now, id);
   const rule = state.rules.find((r) => r.id === payload.ruleId);
   if (action === "reward" && rule) event.rule = clone(rule);
-  if (action === "deduct")
-    indexes.forEach((i) => {
-      page.slots[i] = { state: "empty" };
-    });
   state.history.push(event);
   return { ok: true, items, event };
 }
@@ -423,7 +479,7 @@ export function saveRule(
     !input.name.trim() ||
     !isStickerType(input.type) ||
     !positive(input.count) ||
-    input.count > SLOT_COUNT
+    input.count > MAX_OPERATION_COUNT
   )
     return null;
   const rule = { ...input, name: input.name.trim(), id: input.id || makeId() };

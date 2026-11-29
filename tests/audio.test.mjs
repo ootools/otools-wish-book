@@ -17,8 +17,8 @@ function resetAudio() {
   probe.setBroken(false);
   setSoundEnabled(true);
 }
-test("one coin chime per star, evenly spaced, including the full 32-star page", () => {
-  for (const count of [1, 3, 5, 32]) {
+test("one coin chime per star, evenly spaced from single stars through 999-star batches", () => {
+  for (const count of [1, 3, 5, 32, 70, 999]) {
     resetAudio();
     playStick(count);
     assert.equal(
@@ -33,7 +33,7 @@ test("one coin chime per star, evenly spaced, including the full 32-star page", 
     for (let i = 1; i < starts.length; i++) {
       const interval = starts[i] - starts[i - 1];
       assert.ok(
-        interval >= 0.06 && interval <= 0.15,
+        interval >= 0.029 && interval <= 0.15,
         "separate but continuous coin rhythm",
       );
       assert.ok(Math.abs(interval - (starts[1] - starts[0])) < 1e-8);
@@ -43,7 +43,7 @@ test("one coin chime per star, evenly spaced, including the full 32-star page", 
       assert.ok(probe.nodes[i + 1].starts[0] > probe.nodes[i].starts[0]);
     }
     assert.ok(
-      probe.nodes.at(-1).stops[0] - 10 < 4,
+      probe.nodes.at(-1).stops[0] - 10 < (count <= 32 ? 4 : 31),
       "full page should finish promptly",
     );
   }
@@ -61,7 +61,7 @@ test("consecutive rewards join the same coin sequence instead of overlapping", (
 });
 test("invalid counts and muted rewards schedule no sounds", () => {
   resetAudio();
-  for (const count of [0, -1, 1.5, NaN, Infinity, 33]) playStick(count);
+  for (const count of [0, -1, 1.5, NaN, Infinity, 1000]) playStick(count);
   assert.equal(probe.nodes.length, 0);
   setSoundEnabled(false);
   playStick(5);

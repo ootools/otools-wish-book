@@ -103,6 +103,19 @@ export interface RewardPayload {
   note: string;
   ruleId?: string;
 }
+export interface OperationPagePlan {
+  pageId: string | null;
+  pageIndex: number;
+  pageTitle: string;
+  slotIndexes: number[];
+  isNew: boolean;
+}
+export interface StarOperationPlan {
+  ok: boolean;
+  pages: OperationPagePlan[];
+  newPageCount: number;
+  error?: string;
+}
 export interface OperationResult {
   ok: boolean;
   items: StickerItem[];
@@ -120,6 +133,7 @@ export interface PluginProfile {
   official?: boolean;
 }
 export const SLOT_COUNT = 32;
+export const MAX_OPERATION_COUNT = 999;
 export const DEFAULT_PAGE_COUNT = 3;
 export const makeId = (): string =>
   globalThis.crypto?.randomUUID?.() ??

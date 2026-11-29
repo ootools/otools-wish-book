@@ -4,7 +4,7 @@
  */
 
 import { ref } from "vue";
-import { SLOT_COUNT } from "./types.ts";
+import { MAX_OPERATION_COUNT } from "./types.ts";
 
 const SOUND_KEY = "wish-book:sound";
 const initialSound = (): boolean => {
@@ -140,19 +140,20 @@ export function playStick(count = 1): void {
     !soundEnabled.value ||
     !Number.isInteger(count) ||
     count < 1 ||
-    count > SLOT_COUNT
+    count > MAX_OPERATION_COUNT
   )
     return;
   const ac = context();
   if (!ac) return;
   try {
     const startAt = Math.max(ac.currentTime, nextCoinAt);
+    const interval = Math.max(0.03, Math.min(COIN_INTERVAL, 6 / count));
     for (let i = 0; i < count; i++) {
-      const at = startAt + i * COIN_INTERVAL;
+      const at = startAt + i * interval;
       tone(ac, [1046.5, 0, 0.045, 0.065], at);
       tone(ac, [1568, 0.025, 0.065, 0.04], at);
     }
-    nextCoinAt = startAt + count * COIN_INTERVAL;
+    nextCoinAt = startAt + count * interval;
   } catch {
     // 合成、设备和播放错误不能影响已经提交的奖励。
   }
