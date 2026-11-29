@@ -5,6 +5,7 @@ export type StickerType =
   | "purple"
   | "blue"
   | "green"
+  | "colorful"
   | "rainbow";
 export type StickerCounts = Record<StickerType, number>;
 export type SlotState = "empty" | "star" | "redeemed";
@@ -23,12 +24,16 @@ export interface BookPage {
   title: string;
   slots: StarSlot[];
 }
+export type AvatarPhoto =
+  | { kind: "local"; dataUrl: string }
+  | { kind: "cloud"; url: string };
 export interface Child {
   id: string;
   name: string;
   birth: string;
   hobby: string;
   avatar: string;
+  avatarPhoto?: AvatarPhoto;
   pages: BookPage[];
   slots?: StarSlot[];
 }
@@ -90,7 +95,7 @@ export interface CertificateConfig {
   awardDate: string;
 }
 export interface BookState {
-  schemaVersion: 3;
+  schemaVersion: typeof SCHEMA_VERSION;
   children: Child[];
   activeId: string;
   activePageByChild: Record<string, number>;
@@ -139,7 +144,7 @@ export interface PluginProfile {
   avatar?: string;
   official?: boolean;
 }
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 export const SLOT_COUNT = 32;
 export const MAX_OPERATION_COUNT = 999;
 export const DEFAULT_PAGE_COUNT = 3;

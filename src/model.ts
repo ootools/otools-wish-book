@@ -1,3 +1,4 @@
+import { normalizeAvatar } from "./avatars.ts";
 import {
   SCHEMA_VERSION,
   makeId,
@@ -178,12 +179,14 @@ export function normalizeState(value: unknown): BookState {
         });
         return page;
       });
+      const avatarPhoto = normalizeAvatar(raw.avatarPhoto);
       const child: Child = {
         id,
         name: String(raw.name || "孩子"),
         birth: String(raw.birth || ""),
         hobby: String(raw.hobby || ""),
         avatar: raw.avatar === "av-anan" ? "av-anan" : "av-doudou",
+        ...(avatarPhoto && { avatarPhoto }),
         pages,
       };
       if (!modern) {

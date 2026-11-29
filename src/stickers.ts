@@ -6,7 +6,9 @@ export const STICKERS: { type: StickerType; label: string; color: string }[] = [
   { type: "purple", label: "紫色星", color: "#ac78df" },
   { type: "blue", label: "蓝色星", color: "#5dace8" },
   { type: "green", label: "绿色星", color: "#61b886" },
-  { type: "rainbow", label: "炫酷星", color: "#b68aff" },
+  { type: "colorful", label: "彩色星", color: "#e76da1" },
+  // Keep the legacy key: existing balances, requirements and history are diamond stars.
+  { type: "rainbow", label: "钻石星", color: "#d1b26a" },
 ];
 export const isStickerType = (v: unknown): v is StickerType =>
   STICKERS.some((s) => s.type === v);
@@ -17,6 +19,7 @@ export const emptyCounts = (): StickerCounts => ({
   purple: 0,
   blue: 0,
   green: 0,
+  colorful: 0,
   rainbow: 0,
 });
 export const totalCounts = (v: Partial<StickerCounts>): number =>

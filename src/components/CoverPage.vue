@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ChildAvatar from "./ChildAvatar.vue";
+import AppMenu from "./AppMenu.vue";
+import SaveIndicator from "./SaveIndicator.vue";
 import { computed } from 'vue';
 import {
   activeChild,
@@ -28,7 +31,7 @@ const chooseChild = (id: string): void => setActiveChild(id);
       <svg class="cover-art"><use href="#cover-art" /></svg>
     </div>
     <div class="cover-right">
-      <div class="kicker">WISH &amp; STAR PASSBOOK</div>
+      <div class="cover-utility"><div class="kicker">WISH &amp; STAR PASSBOOK</div><SaveIndicator/><AppMenu/></div>
       <h1>每一颗星，都是棒棒的表现</h1>
       <div class="account-card">
         <h3>开户信息</h3>
@@ -63,7 +66,7 @@ const chooseChild = (id: string): void => setActiveChild(id);
           type="button"
           @click="chooseChild(child.id)"
         >
-          <svg class="av"><use :href="`#${child.avatar}`" /></svg>
+          <ChildAvatar class="av" :preset="child.avatar" :photo="child.avatarPhoto" />
           <span>{{ child.name }}</span>
           <span class="star-mini"><svg><use href="#ic-star" /></svg>{{ starCountOf(child) }}</span>
         </button>

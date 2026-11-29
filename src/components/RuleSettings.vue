@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AppMenu from "./AppMenu.vue";
+import SaveIndicator from "./SaveIndicator.vue";
 import { computed, ref } from "vue";
 import { state, upsertRule, removeRule, reorderRule } from "../store";
 import { MAX_OPERATION_COUNT } from "../types";
@@ -30,10 +32,16 @@ function save() {
   <div class="page">
     <div class="page-head">
       <div>
-        <h2>预设加星规则</h2>
+        <div class="page-title-row">
+          <h2>预设加星规则</h2>
+          <SaveIndicator />
+        </div>
         <div class="sub">所有孩子共用 · 修改规则不会改变历史记录</div>
       </div>
-      <button class="btn small" @click="edit()">＋ 新增规则</button>
+      <div class="header-actions">
+        <button class="btn small" @click="edit()">＋ 新增规则</button
+        ><AppMenu />
+      </div>
     </div>
     <div class="field">
       <input

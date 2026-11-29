@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import SaveIndicator from "./SaveIndicator.vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { state, activeChild, saveCertificate } from "../store";
 import { STICKERS } from "../stickers";
 import { earnedCount } from "../statistics";
@@ -10,6 +11,7 @@ import {
   certificateCss,
   certificateHtml,
 } from "../certificates";
+import { certificateDesign } from "../certificate-art";
 import { downloadText } from "../export";
 import ChildPicker from "./ChildPicker.vue";
 const emit = defineEmits<{ (e: "back"): void }>();
@@ -32,10 +34,39 @@ const eligible = computed(() => certificateEligible(config.value, count.value));
 const body = computed(() =>
   certificateBody(config.value, activeChild.value.name, count.value),
 );
-const preview = computed(
-  () =>
-    `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>${certificateCss}body{background:#fffcf1}.certificate-paper{transform-origin:top left;transform:scale(.55)}</style></head><body>${body.value}</body></html>`,
+const preview = computed(() =>
+  certificateHtml(config.value, activeChild.value.name, count.value, {
+    preview: true,
+  }),
 );
+const design = computed(() => certificateDesign(config.value.template));
+const previewFrame = ref<HTMLElement | null>(null);
+const previewScale = ref(0);
+let resizeObserver: ResizeObserver | undefined;
+// Fit the full-size paper to the preview width without changing print layout.
+const paperWidthPx = (297 * 96) / 25.4;
+function fitPreview(width = previewFrame.value?.clientWidth ?? 0) {
+  previewScale.value = width / paperWidthPx;
+}
+function fitOnResize() {
+  fitPreview();
+}
+onMounted(() => {
+  fitPreview();
+  const el = previewFrame.value;
+  if (el && typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver(([entry]) => {
+      if (entry) fitPreview(entry.contentRect.width);
+    });
+    resizeObserver.observe(el);
+  } else {
+    window.addEventListener("resize", fitOnResize);
+  }
+});
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  window.removeEventListener("resize", fitOnResize);
+});
 function preset() {
   const saved = state.value.certificateTemplates?.[config.value.template];
   config.value = saved
@@ -76,7 +107,10 @@ watch(
   <div class="page certificate-page">
     <div class="page-head">
       <div>
-        <h2>成长奖状</h2>
+        <div class="page-title-row">
+          <h2>成长奖状</h2>
+          <SaveIndicator />
+        </div>
         <div class="sub">A4 横向 · 按获得星星数评选，不因兑换而失去资格</div>
       </div>
       <ChildPicker />
@@ -90,16 +124,16 @@ watch(
             v-model="config.template"
             @change="preset"
           >
-            <option value="month">月度星德少年</option>
-            <option value="week">本周进步之星</option>
-            <option value="custom">成长小达人</option>
+            <option value="month">金色荣誉 · 月度星德少年</option>
+            <option value="week">蓝色星光 · 本周进步之星</option>
+            <option value="custom">绿色成长 · 成长小达人</option>
           </select>
         </div>
         <div class="field">
           <label for="cert-title">奖状标题</label
           ><input id="cert-title" v-model="config.title" maxlength="20" />
         </div>
-        <div class="filters">
+        <div class="filters certificate-period-fields">
           <label>开始日期<input v-model="config.start" type="date" /></label
           ><label>结束日期<input v-model="config.end" type="date" /></label>
         </div>
@@ -142,8 +176,18 @@ watch(
           }}</b>
           <p>期间获得 {{ count }} 颗 · 标准 {{ config.threshold }} 颗</p>
         </div>
-        <div class="certificate-preview">
-          <iframe title="A4 奖状预览" :srcdoc="preview" sandbox="" />
+        <div class="certificate-preview-head">
+          <b>{{ design.label }}</b
+          ><span>A4 横向预览</span>
+        </div>
+        <div ref="previewFrame" class="certificate-preview">
+          <iframe
+            title="A4 奖状预览"
+            tabindex="-1"
+            :srcdoc="preview"
+            :style="{ transform: `scale(${previewScale})` }"
+            sandbox=""
+          />
         </div>
         <p class="hint">
           打印选择 A4
@@ -166,10 +210,9 @@ watch(
     <div class="bottom-bar">
       <button class="btn secondary" @click="emit('back')">返回存折</button>
     </div>
-    <Teleport to="body"
-      ><div class="certificate-print-root" v-html="body" /></Teleport
-    ><component :is="'style'">{{
-      certificateCss.replaceAll("body {", "body.certificate-standalone {")
-    }}</component>
+    <Teleport to="body">
+      <div v-if="eligible" class="certificate-print-root" v-html="body" />
+      <component :is="'style'">{{ certificateCss }}</component>
+    </Teleport>
   </div>
 </template>

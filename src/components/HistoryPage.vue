@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AppMenu from "./AppMenu.vue";
+import SaveIndicator from "./SaveIndicator.vue";
 import { computed, ref, watch } from "vue";
 import { state, activeChild } from "../store";
 import { STICKERS, totalCounts, stickerLabel } from "../stickers";
@@ -65,9 +67,13 @@ const time = (at: number | null) =>
   <div class="page">
     <div class="page-head">
       <div>
-        <h2>星星日志</h2>
+        <div class="page-title-row">
+          <h2>星星日志</h2>
+          <SaveIndicator />
+        </div>
         <div class="sub">保留每次操作及当时的名字、规则与贴纸来源</div>
       </div>
+      <div class="header-actions"><AppMenu /></div>
     </div>
     <div class="filters">
       <label
@@ -114,9 +120,7 @@ const time = (at: number | null) =>
         </div>
         <p>{{ e.note }}</p>
         <p v-if="e.invalidatedCounts" class="hint">
-          失效的可用贴纸：{{
-            totalCounts(e.invalidatedCounts)
-          }}
+          失效的可用贴纸：{{ totalCounts(e.invalidatedCounts) }}
           颗（不计作表现扣分）
         </p>
         <p v-if="e.rule" class="hint">

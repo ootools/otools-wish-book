@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SaveIndicator from "./SaveIndicator.vue";
 import { computed, ref } from "vue";
 import {
   state,
@@ -61,14 +62,17 @@ const ready = (w: Wish) =>
   <div class="page">
     <div class="page-head">
       <div>
-        <h2>心愿清单</h2>
+        <div class="page-title-row">
+          <h2>心愿清单</h2>
+          <SaveIndicator />
+        </div>
         <div class="sub">
           使用 {{ activeChild.name }} 整本存折的可用贴纸兑换
         </div>
       </div>
-      <ChildPicker /><button class="btn small" @click="edit()">
-        ＋ 新增心愿
-      </button>
+      <button class="btn small page-add-action" @click="edit()">
+        ＋ 新增心愿</button
+      ><ChildPicker />
     </div>
     <div class="scroll-content wish-grid">
       <article v-for="w in state.wishes" :key="w.id" class="wish-card">

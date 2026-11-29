@@ -36,9 +36,28 @@ let cloud = null,
   authCalls = 0,
   cacheFailure = false,
   modeGate = null,
-  authExpired = false;
+  authExpired = false,
+  avatarUploadAttempts = [],
+  avatarUploadUnauthorized = false,
+  avatarUploadRejected = false,
+  alternateAccount = false,
+  changeAccountOnUnauthorized = false;
 win.otools = {
-  apiVersion: 6,
+  apiVersion: 12,
+  async uploadFile({ accessKey, name, mimeType, dataBase64, ...unexpected }) {
+    assert.deepEqual(unexpected, {});
+    assert.equal(name, "avatar.jpg");
+    assert.equal(mimeType, "image/jpeg");
+    assert.equal(dataBase64, "/9j/2Q==");
+    avatarUploadAttempts.push(accessKey);
+    if (avatarUploadUnauthorized) {
+      avatarUploadUnauthorized = false;
+      if (changeAccountOnUnauthorized) alternateAccount = true;
+      throw { code: 401, message: "已过期" };
+    }
+    if (avatarUploadRejected) throw { code: 422, message: "头像上传失败" };
+    return { driver: "oss", key: cloudAvatarKey, url: cloudAvatarUrl };
+  },
   getPluginLocalStateValue: async (_, key) =>
     structuredClone(disk.get(key) ?? null),
   savePluginLocalStateValue: async (_, key, value) => {
@@ -54,10 +73,21 @@ win.otools = {
       e.reason = "not_logged_in";
       throw e;
     }
-    return { token: "test-token", openid: "test-account" };
+    return {
+      token: alternateAccount ? "other-token" : "test-token",
+      openid: alternateAccount ? "other-account" : "test-account",
+    };
   },
 };
-globalThis.fetch = async (_, options) => {
+const avatarJpeg = "data:image/jpeg;base64,/9j/2Q==";
+const cloudAvatarKey = `public/tenant-42/otools/otools-wish-book/${"a".repeat(48)}.jpg`;
+const cloudAvatarUrl = `https://cdn.example.com/${cloudAvatarKey}`;
+globalThis.fetch = async (url, options) => {
+  assert.match(
+    url,
+    /\/wishbook\/book\/data$/,
+    "only book metadata may use plugin-side fetch",
+  );
   if (offline) throw Error("offline");
   if (authExpired)
     return {
@@ -113,6 +143,20 @@ async function click(text, scope = document) {
   b.click();
   await tick();
 }
+async function openMenu() {
+  const trigger = document.querySelector('button[aria-label="打开功能菜单"]');
+  assert.ok(trigger, "hamburger menu trigger exists");
+  if (trigger.getAttribute("aria-expanded") !== "true") {
+    trigger.click();
+    await tick();
+  }
+  const menu = document.querySelector('[role="menu"]');
+  assert.ok(menu, "dropdown is open");
+  return menu;
+}
+async function navigate(label) {
+  await click(label, await openMenu());
+}
 async function input(selector, value) {
   const el = document.querySelector(selector);
   assert.ok(el, selector);
@@ -127,9 +171,115 @@ app.mount("#app");
 await store.initialize();
 await tick();
 
-test("local startup does not call login, whole-book total, five-color reward, cross-page redemption and history UI", async () => {
+test("hamburger replaces top toolbar, sits after child picker, and provides accessible dropdown actions", async () => {
+  assert.ok(!document.querySelector(".app-toolbar"), "old top toolbar removed");
+  assert.ok(!document.querySelector('[role="menu"]'), "menu starts closed");
+  await navigate("存折");
+  const header = document.querySelector(".book-page .page-head");
+  const actions = header.querySelector(".header-actions");
+  assert.ok(actions);
+  assert.ok(
+    actions
+      .querySelector(".child-picker")
+      .compareDocumentPosition(actions.querySelector(".app-menu")) &
+      win.Node.DOCUMENT_POSITION_FOLLOWING,
+    "menu follows child picker",
+  );
+  const title = header.querySelector(".page-title-row");
+  assert.ok(title.querySelector("h2").textContent.includes("的存折"));
+  assert.equal(title.querySelector(".save-label").textContent, "已保存");
+  for (const label of ["心愿", "规则", "日志", "统计", "奖状", "存折"]) {
+    const menu = await openMenu();
+    assert.ok(menu.querySelector('[aria-current="page"]'));
+    await click(label, menu);
+    assert.ok(
+      !document.querySelector('[role="menu"]'),
+      "navigation closes menu",
+    );
+    assert.ok(
+      document.querySelector('button[aria-label="打开功能菜单"]'),
+      "each destination keeps menu access",
+    );
+  }
+  const menu = await openMenu();
+  const items = [...menu.querySelectorAll('[role^="menuitem"]')];
+  assert.equal(document.activeElement, items[0]);
+  menu.dispatchEvent(
+    new win.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+  );
+  await tick();
+  assert.equal(document.activeElement, items[1]);
+  menu.dispatchEvent(
+    new win.KeyboardEvent("keydown", { key: "End", bubbles: true }),
+  );
+  await tick();
+  assert.equal(document.activeElement, items.at(-1));
+  await click("🔊 音效开", menu);
+  assert.equal(localStorage.getItem("wish-book:sound"), "off");
+  assert.ok(!document.querySelector('[role="menu"]'));
+  await click("🔇 音效关", await openMenu());
+  let exported = null;
+  const anchorClick = win.HTMLAnchorElement.prototype.click;
+  win.HTMLAnchorElement.prototype.click = function () {
+    exported = this.download;
+  };
+  try {
+    await click("导出备份", await openMenu());
+    assert.match(exported, /心愿存折备份.*\.json/);
+    assert.ok(!document.querySelector('[role="menu"]'));
+  } finally {
+    win.HTMLAnchorElement.prototype.click = anchorClick;
+  }
+  await openMenu();
+  document.body.dispatchEvent(new win.Event("pointerdown", { bubbles: true }));
+  await tick();
+  assert.ok(!document.querySelector('[role="menu"]'));
+  const again = await openMenu();
+  again.dispatchEvent(
+    new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  await tick();
+  assert.ok(!document.querySelector('[role="menu"]'));
+  assert.equal(
+    document.activeElement.getAttribute("aria-label"),
+    "打开功能菜单",
+  );
+  store.saveStatus.value = { state: "saving" };
+  await nextTick();
+  assert.equal(
+    document.querySelector(".page-title-row .save-label").textContent,
+    "保存中",
+  );
+  store.saveStatus.value = { state: "error", error: "测试保存失败" };
+  await nextTick();
+  assert.equal(
+    document.querySelector(".page-title-row .save-label").textContent,
+    "保存失败",
+  );
+  assert.ok(
+    document.querySelector(".save-error").textContent.includes("测试保存失败"),
+  );
+  await click("重试保存");
+  assert.equal(
+    document.querySelector(".page-title-row .save-label").textContent,
+    "已保存",
+  );
+  assert.ok(!document.querySelector(".save-error"));
+  await click("孩子设置");
+  assert.ok(document.querySelector('button[aria-label="打开功能菜单"]'));
+  await navigate("存折");
+  await click("＋ 奖励星星");
+  assert.ok(
+    document
+      .querySelector('button[aria-label="打开功能菜单"]')
+      .closest("[inert]"),
+    "modal makes header controls inert",
+  );
+  await click("取消", document.querySelector('[role="dialog"]'));
+});
+test("local startup does not call login, whole-book total, colored rewards, cross-page redemption and history UI", async () => {
   assert.equal(authCalls, 0);
-  await click("存折", document.querySelector("nav"));
+  await navigate("存折");
   await click("＋ 奖励星星");
   await click("紫色星", document.querySelector("[role=dialog]"));
   await input("#reward-count", 2);
@@ -150,7 +300,7 @@ test("local startup does not call login, whole-book total, five-color reward, cr
   await click("贴上星星");
   assert.match(document.querySelector(".count-big").textContent, /5/);
   assert.ok(document.querySelector('[aria-label="播报星星总数"]'));
-  await click("心愿", document.querySelector("nav"));
+  await navigate("心愿");
   await click("＋ 新增心愿");
   await input("#wish-name", "组合礼物");
   await input("#need-yellow", 0);
@@ -176,13 +326,13 @@ test("local startup does not call login, whole-book total, five-color reward, cr
   assert.match(document.body.textContent, /兑换：组合礼物/);
 });
 test("rules apply quantity and color, snapshots survive edits, day/week/month chart and certificate eligibility", async () => {
-  await click("规则", document.querySelector("nav"));
+  await navigate("规则");
   await click("＋ 新增规则");
   await input("#rule-name", "运动半小时");
   await click("绿色星", document.querySelector("[role=dialog]"));
   await input("#rule-count", 4);
   await click("保存规则");
-  await click("存折", document.querySelector("nav"));
+  await navigate("存折");
   await click("第 3 页");
   await click("＋ 奖励星星");
   await click("运动半小时 · 绿色星 × 4");
@@ -199,7 +349,7 @@ test("rules apply quantity and color, snapshots survive edits, day/week/month ch
   store.upsertRule({ ...rule, name: "新规则" });
   await tick();
   assert.equal(store.state.value.history.at(-1).rule.name, "运动半小时");
-  await click("统计", document.querySelector("nav"));
+  await navigate("统计");
   assert.ok(document.querySelector('svg[aria-label^="星星表现"]'));
   assert.match(document.querySelector(".metric-grid").textContent, /9/);
   const selects = document.querySelectorAll(".filters select");
@@ -209,7 +359,14 @@ test("rules apply quantity and color, snapshots survive edits, day/week/month ch
     await tick();
     assert.ok(document.querySelector(".data-table tbody tr"));
   }
-  await click("奖状", document.querySelector("nav"));
+  await navigate("奖状");
+  assert.ok(
+    document.querySelector("iframe").srcdoc.includes("预览 · 尚未达标"),
+  );
+  assert.equal(
+    Boolean(document.querySelector(".certificate-print-root")),
+    false,
+  );
   assert.equal(
     buttons().find((b) => b.textContent.trim() === "打印奖状").disabled,
     true,
@@ -220,10 +377,36 @@ test("rules apply quantity and color, snapshots survive edits, day/week/month ch
     buttons().find((b) => b.textContent.trim() === "打印奖状").disabled,
     false,
   );
-  assert.ok(document.querySelector("iframe").srcdoc.includes("A4 landscape"));
+  const srcdoc = document.querySelector("iframe").srcdoc;
+  assert.ok(srcdoc.includes("A4 landscape"));
+  assert.ok(!srcdoc.includes("预览 · 尚未达标"));
+  const printPaper = document.querySelector(
+    ".certificate-print-root .certificate-paper",
+  );
+  assert.ok(printPaper);
+  assert.equal(printPaper.classList.contains("certificate--honor"), true);
+  assert.match(srcdoc, /data-art="laurels"/);
+  assert.equal(
+    printPaper.querySelector("svg").getAttribute("data-art"),
+    "laurels",
+  );
+  const holder = document.querySelector(".certificate-preview");
+  const frame = holder.querySelector("iframe");
+  for (const width of [640, 320]) {
+    Object.defineProperty(holder, "clientWidth", {
+      configurable: true,
+      value: width,
+    });
+    window.dispatchEvent(new win.Event("resize"));
+    await nextTick();
+    assert.equal(
+      frame.style.transform,
+      `scale(${width / ((297 * 96) / 25.4)})`,
+    );
+  }
 });
 test("captured reward target stays fixed after page switch and local persistence survives initialize", async () => {
-  await click("存折", document.querySelector("nav"));
+  await navigate("存折");
   const original = store.currentTarget();
   await click("＋ 奖励星星");
   store.setActivePage(0);
@@ -242,7 +425,7 @@ test("captured reward target stays fixed after page switch and local persistence
   assert.deepEqual(JSON.parse(JSON.stringify(store.state.value)), before);
 });
 test("a rapid double click on reward confirmation commits exactly once", async () => {
-  await click("存折", document.querySelector("nav"));
+  await navigate("存折");
   await click("＋ 奖励星星");
   const count = store.state.value.history.length;
   const button = buttons().find((b) => b.textContent === "贴上星星");
@@ -252,7 +435,7 @@ test("a rapid double click on reward confirmation commits exactly once", async (
   assert.equal(store.state.value.history.length, count + 1);
 });
 test("cancelled, failed and muted rewards cannot play a coin sequence", async () => {
-  await click("存折", document.querySelector("nav"));
+  await navigate("存折");
   await click("＋ 奖励星星");
   const beforeCancel = audioProbe.nodes.length;
   await click("取消", document.querySelector("[role=dialog]"));
@@ -267,7 +450,7 @@ test("cancelled, failed and muted rewards cannot play a coin sequence", async ()
   await tick();
   assert.equal(audioProbe.nodes.length, beforeCancel);
   await click("取消", document.querySelector("[role=dialog]"));
-  await click("🔊 音效开");
+  await click("🔊 音效开", await openMenu());
   await click("＋ 奖励星星");
   await input("#reward-count", 3);
   const beforeMute = audioProbe.nodes.length;
@@ -279,7 +462,7 @@ test("cancelled, failed and muted rewards cannot play a coin sequence", async ()
     historyBefore + 1,
     "muting still rewards the stars",
   );
-  await click("🔇 音效关");
+  await click("🔇 音效关", await openMenu());
 });
 test("cloud and local modes remain separate; failed cloud writes recover before stale remote", async () => {
   const local = JSON.parse(JSON.stringify(store.state.value));
@@ -333,7 +516,7 @@ test("legacy cloud migration is persisted once so reload cannot recreate history
   localStorage.removeItem("wish-book:test-account:journal");
   await store.setStorageMode("cloud");
   const first = store.state.value.history[0].id;
-  assert.equal(cloud.schemaVersion, 3);
+  assert.equal(cloud.schemaVersion, 4);
   await store.initialize();
   assert.equal(store.state.value.history[0].id, first);
   await store.setStorageMode("local");
@@ -377,7 +560,7 @@ test("switching modes locks all mutations immediately before asynchronous writes
   assert.equal(nextCount, oldCount);
 });
 test("certificate configurations persist independently for each preset", async () => {
-  await click("奖状", document.querySelector("nav"));
+  await navigate("奖状");
   await input("#cert-title", "我的月度奖状");
   await click("保存模板设置");
   await input("#cert-template", "week");
@@ -387,6 +570,16 @@ test("certificate configurations persist independently for each preset", async (
   assert.equal(document.querySelector("#cert-title").value, "我的月度奖状");
   await input("#cert-template", "week");
   assert.equal(document.querySelector("#cert-title").value, "我的周奖状");
+  assert.match(
+    document.querySelector("iframe").srcdoc,
+    /data-art="constellation"/,
+  );
+  await input("#cert-template", "custom");
+  assert.match(document.querySelector("iframe").srcdoc, /data-art="botanical"/);
+  assert.match(
+    document.querySelector(".certificate-preview-head").textContent,
+    /绿色成长/,
+  );
 });
 test("expired cloud login surfaces a login prompt while keeping the pending snapshot", async () => {
   await store.setStorageMode("cloud");
@@ -433,7 +626,7 @@ test("custom batch reward previews new pages and receipt navigation never reward
     store.state.value = defaultState();
     await store.persist();
     await tick();
-    await click("存折", document.querySelector("nav"));
+    await navigate("存折");
     await click("＋ 奖励星星");
     await click("自定义", document.querySelector("[role=dialog]"));
     assert.equal(document.activeElement.id, "reward-count");
@@ -485,7 +678,7 @@ test("custom batch deduction previews pages, preserves empty pages and blocks in
     });
     store.setActivePage(3);
     await tick();
-    await click("存折", document.querySelector("nav"));
+    await navigate("存折");
     await click("－ 扣除星星");
     await click("蓝色星", document.querySelector("[role=dialog]"));
     await click("自定义");
@@ -535,7 +728,7 @@ test("full starting pages jump to the first affected page and obsolete receipts 
       note: "已满",
     });
     await tick();
-    await click("存折", document.querySelector("nav"));
+    await navigate("存折");
     await click("＋ 奖励星星");
     await input("#reward-count", 3);
     await click("贴上星星");
@@ -556,12 +749,12 @@ test("full starting pages jump to the first affected page and obsolete receipts 
       document.querySelector('[aria-label="本次星星操作"]') === null,
       "a later transaction invalidates old slot highlights",
     );
-    await click("规则", document.querySelector("nav"));
+    await navigate("规则");
     await click("＋ 新增规则");
     await input("#rule-name", "整月进步");
     await input("#rule-count", 70);
     await click("保存规则");
-    await click("存折", document.querySelector("nav"));
+    await navigate("存折");
     await click("＋ 奖励星星");
     await click("整月进步 · 黄色星 × 70");
     assert.equal(document.querySelector("#reward-count").value, "70");
@@ -584,17 +777,17 @@ test("full starting pages jump to the first affected page and obsolete receipts 
     await tick();
   }
 });
-test("red, orange and cool stars are available throughout rewards, wishes, rules, history, charts and awards", async () => {
+test("red, orange, colorful and diamond stars are available throughout rewards, wishes, rules, history, charts and awards", async () => {
   const previous = JSON.parse(JSON.stringify(store.state.value));
   try {
     store.state.value = defaultState();
     await store.persist();
     await tick();
-    await click("存折", document.querySelector("nav"));
-    for (const label of ["红色星", "橙色星", "炫酷星"]) {
+    await navigate("存折");
+    for (const label of ["红色星", "橙色星", "彩色星", "钻石星"]) {
       await click("＋ 奖励星星");
       const picker = document.querySelector(".sticker-picker");
-      assert.equal(picker.querySelectorAll("button").length, 7);
+      assert.equal(picker.querySelectorAll("button").length, 8);
       await click(label, document.querySelector("[role=dialog]"));
       await input("#reward-count", 2);
       await click("贴上星星");
@@ -602,11 +795,23 @@ test("red, orange and cool stars are available throughout rewards, wishes, rules
     assert.equal(store.bookBalance.value.red, 2);
     assert.equal(store.bookBalance.value.orange, 2);
     assert.equal(store.bookBalance.value.rainbow, 2);
-    const cool = document.querySelector('.star-slot svg[aria-label="炫酷星"]');
-    assert.ok(cool?.classList.contains("is-cool"));
-    assert.ok(cool.querySelector(".cool-halo"));
-    assert.ok(cool.querySelector(".cool-sparkles"));
-    assert.ok(cool.querySelector(".cool-sheen"));
+    const diamond = document.querySelector(
+      '.star-slot svg[aria-label="钻石星"]',
+    );
+    assert.ok(diamond?.classList.contains("is-diamond"));
+    assert.ok(diamond.querySelector(".diamond-halo"));
+    assert.ok(diamond.querySelector(".diamond-sparkles"));
+    assert.ok(diamond.querySelector(".diamond-sheen"));
+    assert.ok(diamond.querySelectorAll(".diamond-confetti > *").length >= 8);
+    const colorful = document.querySelector(
+      '.star-slot svg[aria-label="彩色星"]',
+    );
+    assert.ok(colorful?.classList.contains("is-colorful"));
+    assert.equal(
+      colorful.querySelectorAll(".colorful-spectrum stop").length,
+      8,
+    );
+    assert.ok(!colorful.querySelector(".diamond-sparkles"));
     const ids = [...document.querySelectorAll(".sticker-icon [id]")].map(
       (el) => el.id,
     );
@@ -615,13 +820,14 @@ test("red, orange and cool stars are available throughout rewards, wishes, rules
       new Set(ids).size,
       "SVG paint/clip IDs remain unique",
     );
-    await click("心愿", document.querySelector("nav"));
+    await navigate("心愿");
     await click("＋ 新增心愿");
     await input("#wish-name", "七彩心愿");
     await input("#need-yellow", 0);
     await input("#need-red", 1);
     await input("#need-orange", 1);
     await input("#need-rainbow", 1);
+    await input("#need-colorful", 1);
     await click("保存心愿");
     const card = [...document.querySelectorAll(".wish-card")].find((el) =>
       el.textContent.includes("七彩心愿"),
@@ -631,89 +837,351 @@ test("red, orange and cool stars are available throughout rewards, wishes, rules
     assert.equal(store.bookBalance.value.red, 1);
     assert.equal(store.bookBalance.value.orange, 1);
     assert.equal(store.bookBalance.value.rainbow, 1);
+    assert.equal(store.bookBalance.value.colorful, 1);
     const grey = document.querySelector(
-      '.star-slot.redeemed svg[aria-label="炫酷星"]',
+      '.star-slot.redeemed svg[aria-label="钻石星"]',
     );
     assert.ok(grey);
-    assert.ok(!grey.classList.contains("is-cool"));
-    assert.ok(!grey.querySelector(".cool-halo"), "redeemed stars do not glow");
-    assert.ok(!grey.querySelector(".cool-sparkles"));
-    await click("规则", document.querySelector("nav"));
-    await click("＋ 新增规则");
-    await input("#rule-name", "红星规则");
-    await click("红色星", document.querySelector("[role=dialog]"));
-    await click("保存规则");
-    assert.equal(store.state.value.rules.at(-1).type, "red");
-    await click("日志", document.querySelector("nav"));
+    assert.ok(!grey.classList.contains("is-diamond"));
     assert.ok(
-      document.querySelector(".filters").textContent.includes("炫酷星"),
+      !grey.querySelector(".diamond-halo"),
+      "redeemed stars do not glow",
+    );
+    assert.ok(!grey.querySelector(".diamond-sparkles"));
+    assert.ok(!grey.querySelector(".diamond-confetti"));
+    assert.ok(
+      !document.querySelector(
+        '.star-slot.redeemed svg[aria-label="彩色星"] .colorful-spectrum',
+      ),
+    );
+    await navigate("规则");
+    await click("＋ 新增规则");
+    await input("#rule-name", "彩色星规则");
+    await click("彩色星", document.querySelector("[role=dialog]"));
+    await click("保存规则");
+    assert.equal(store.state.value.rules.at(-1).type, "colorful");
+    await navigate("日志");
+    assert.ok(
+      document.querySelector(".filters").textContent.includes("钻石星"),
     );
     assert.ok(
       document.querySelector(".filters").textContent.includes("红色星"),
     );
-    await click("统计", document.querySelector("nav"));
+    await navigate("统计");
     const types = document.querySelectorAll(".filters select")[1];
     assert.ok(types.textContent.includes("橙色星"));
-    types.value = "orange";
+    types.value = "colorful";
     types.dispatchEvent(new win.Event("change", { bubbles: true }));
     await tick();
     assert.equal(document.querySelector(".metric-grid b").textContent, "2");
-    await click("奖状", document.querySelector("nav"));
-    await input("#cert-type", "red");
+    await navigate("奖状");
+    await input("#cert-type", "colorful");
     assert.ok(
-      document.querySelector("#cert-type").textContent.includes("炫酷星"),
+      document.querySelector("#cert-type").textContent.includes("钻石星"),
     );
-    assert.ok(document.querySelector("iframe").srcdoc.includes("红色星"));
+    assert.ok(document.querySelector("iframe").srcdoc.includes("彩色星"));
     await store.initialize();
     await tick();
     assert.equal(store.bookBalance.value.red, 1);
     assert.equal(store.bookBalance.value.orange, 1);
     assert.equal(store.bookBalance.value.rainbow, 1);
+    assert.equal(store.bookBalance.value.colorful, 1);
   } finally {
     store.state.value = previous;
     await store.persist();
     await tick();
   }
 });
-test("five-color cloud migration preserves original history with a backup and writes a protected schema", async () => {
-  const local = JSON.parse(JSON.stringify(store.state.value));
-  const old = defaultState();
-  old.schemaVersion = 2;
-  old.children[0].pages[0].slots[0] = {
-    state: "star",
-    type: "rainbow",
-    stickerId: "old-rainbow",
-    sourceEventId: "old-event",
-    note: "原彩虹星",
-  };
-  old.history = [
-    {
-      id: "old-event",
-      childId: old.activeId,
-      childName: old.children[0].name,
-      action: "reward",
-      at: 100,
+for (const oldVersion of [2, 3]) {
+  test(`v${oldVersion} cloud migration protects old stars and keeps a versioned backup`, async () => {
+    const local = JSON.parse(JSON.stringify(store.state.value));
+    const old = defaultState();
+    old.schemaVersion = oldVersion;
+    old.children[0].pages[0].slots[0] = {
+      state: "star",
+      type: "rainbow",
+      stickerId: "old-rainbow",
+      sourceEventId: "old-event",
       note: "原彩虹星",
-      counts: { yellow: 0, purple: 0, blue: 0, green: 0, rainbow: 1 },
-      items: [],
+    };
+    old.history = [
+      {
+        id: "old-event",
+        childId: old.activeId,
+        childName: old.children[0].name,
+        action: "reward",
+        at: 100,
+        note: "原彩虹星",
+        counts: { yellow: 0, purple: 0, blue: 0, green: 0, rainbow: 1 },
+        items: [],
+      },
+    ];
+    cloud = structuredClone(old);
+    disk.delete("wish-book:test-account");
+    disk.delete("wish-book:test-account:pending");
+    disk.delete(`wish-book:test-account:backup-v${oldVersion}`);
+    localStorage.removeItem("wish-book:test-account:journal");
+    await store.setStorageMode("cloud");
+    assert.equal(store.state.value.schemaVersion, 4);
+    assert.equal(cloud.schemaVersion, 4);
+    assert.deepEqual(
+      disk.get(`wish-book:test-account:backup-v${oldVersion}`),
+      old,
+    );
+    assert.equal(store.bookBalance.value.rainbow, 1);
+    assert.equal(store.bookBalance.value.colorful, 0);
+    assert.equal(store.state.value.history.length, 1);
+    assert.equal(store.state.value.history[0].id, "old-event");
+    await store.initialize();
+    assert.equal(store.state.value.history.length, 1);
+    await store.setStorageMode("local");
+    assert.deepEqual(JSON.parse(JSON.stringify(store.state.value)), local);
+  });
+}
+test("child editor previews a captured photo, never starts a microphone, and releases the camera on cancel", async (t) => {
+  await store.setStorageMode("local");
+  await navigate("存折");
+  await click("孩子设置");
+  document.querySelector('button[title="编辑"]').click();
+  await tick();
+  const stream = new win.MediaStream();
+  let stopped = 0,
+    requested = null,
+    denied = false,
+    deferCamera = false,
+    finishCamera;
+  stream.getTracks = () => [
+    {
+      stop() {
+        stopped++;
+      },
     },
   ];
-  cloud = structuredClone(old);
-  disk.delete("wish-book:test-account");
-  disk.delete("wish-book:test-account:pending");
-  disk.delete("wish-book:test-account:backup-v2");
-  localStorage.removeItem("wish-book:test-account:journal");
-  await store.setStorageMode("cloud");
-  assert.equal(store.state.value.schemaVersion, 3);
-  assert.equal(cloud.schemaVersion, 3);
-  assert.deepEqual(disk.get("wish-book:test-account:backup-v2"), old);
-  assert.equal(store.bookBalance.value.rainbow, 1);
-  assert.equal(store.state.value.history.length, 1);
-  assert.equal(store.state.value.history[0].id, "old-event");
-  await store.initialize();
-  assert.equal(store.state.value.history.length, 1);
+  Object.defineProperty(win.navigator, "mediaDevices", {
+    configurable: true,
+    value: {
+      async getUserMedia(options) {
+        requested = options;
+        if (denied)
+          throw new DOMException("Permission denied", "NotAllowedError");
+        if (deferCamera)
+          return new Promise((resolve) => {
+            finishCamera = resolve;
+          });
+        return stream;
+      },
+    },
+  });
+  t.mock.method(win.HTMLCanvasElement.prototype, "getContext", () => ({
+    fillRect() {},
+    drawImage() {},
+  }));
+  t.mock.method(win.HTMLCanvasElement.prototype, "toDataURL", () => avatarJpeg);
+  const before = store.activeChild.value.avatarPhoto;
+  try {
+    await click("摄像头拍摄");
+    assert.equal(requested.audio, false);
+    const video = document.querySelector(".avatar-camera video");
+    assert.ok(video);
+    Object.defineProperty(video, "videoWidth", { value: 640 });
+    Object.defineProperty(video, "videoHeight", { value: 480 });
+    video.dispatchEvent(new win.Event("loadeddata"));
+    await tick();
+    await click("拍照");
+    assert.equal(stopped, 1);
+    assert.equal(
+      document.querySelector(".avatar-preview img")?.getAttribute("src"),
+      avatarJpeg,
+    );
+    assert.equal(
+      store.activeChild.value.avatarPhoto,
+      before,
+      "preview is not saved yet",
+    );
+    await click("摄像头拍摄");
+    await click("取消");
+    assert.equal(stopped, 2);
+    assert.equal(store.activeChild.value.avatarPhoto, before);
+    document.querySelector('button[title="编辑"]').click();
+    await tick();
+    denied = true;
+    await click("摄像头拍摄");
+    assert.match(
+      document.querySelector(".avatar-editor [role=alert]").textContent,
+      /摄像头权限/,
+    );
+    assert.equal(
+      Boolean(document.querySelector(".avatar-camera video")),
+      false,
+    );
+    denied = false;
+    deferCamera = true;
+    await click("摄像头拍摄");
+    await click("取消");
+    finishCamera(stream);
+    await tick();
+    assert.equal(
+      stopped,
+      3,
+      "a camera permission response after cancel must still stop the stream",
+    );
+  } finally {
+    delete win.navigator.mediaDevices;
+    await navigate("存折");
+  }
+});
+test("child editor previews a selected file and saves only after confirmation", async (t) => {
   await store.setStorageMode("local");
-  assert.deepEqual(JSON.parse(JSON.stringify(store.state.value)), local);
+  const prior = JSON.parse(JSON.stringify(store.state.value));
+  const priorImage = globalThis.Image;
+  let decoded = 0;
+  globalThis.Image = class {
+    naturalWidth = 800;
+    naturalHeight = 600;
+    async decode() {
+      decoded++;
+    }
+  };
+  t.mock.method(URL, "createObjectURL", () => "blob:avatar-test");
+  t.mock.method(URL, "revokeObjectURL", () => {});
+  t.mock.method(win.HTMLCanvasElement.prototype, "getContext", () => ({
+    fillRect() {},
+    drawImage() {},
+  }));
+  t.mock.method(win.HTMLCanvasElement.prototype, "toDataURL", () => avatarJpeg);
+  try {
+    await navigate("存折");
+    await click("孩子设置");
+    document.querySelector('button[title="编辑"]').click();
+    await tick();
+    const picker = document.querySelector('input[type="file"]');
+    let selected = false;
+    picker.addEventListener("click", () => {
+      selected = true;
+    });
+    await click("上传图片");
+    assert.equal(selected, true);
+    const select = async (bytes, name) => {
+      Object.defineProperty(picker, "files", {
+        configurable: true,
+        value: [new File([bytes], name)],
+      });
+      picker.dispatchEvent(new win.Event("change", { bubbles: true }));
+      await new Promise((resolve) => setImmediate(resolve));
+      await tick();
+    };
+    await select("<svg />", "invalid.svg");
+    assert.match(
+      document.querySelector(".avatar-editor [role=alert]").textContent,
+      /JPG、PNG 或 WebP/,
+    );
+    assert.equal(decoded, 0);
+    await select(Uint8Array.of(255, 216, 255, 217), "fixture.jpg");
+    assert.equal(decoded, 1);
+    assert.equal(
+      document.querySelector(".avatar-preview img")?.getAttribute("src"),
+      avatarJpeg,
+    );
+    assert.equal(store.activeChild.value.avatarPhoto, undefined);
+    await click("保存");
+    assert.deepEqual(store.activeChild.value.avatarPhoto, {
+      kind: "local",
+      dataUrl: avatarJpeg,
+    });
+    assert.equal(
+      document.querySelector(".kid-avatar img")?.getAttribute("src"),
+      avatarJpeg,
+    );
+  } finally {
+    if (priorImage) globalThis.Image = priorImage;
+    else delete globalThis.Image;
+    store.state.value = prior;
+    await store.persist();
+    await navigate("存折");
+  }
+});
+test("local child photo stays offline, survives reload and can be replaced by a preset", async () => {
+  await store.setStorageMode("local");
+  const child = store.activeChild.value;
+  const authBefore = authCalls;
+  avatarUploadAttempts = [];
+  await store.saveChildProfile({ id: child.id, name: child.name }, avatarJpeg);
+  await tick();
+  assert.deepEqual(store.activeChild.value.avatarPhoto, {
+    kind: "local",
+    dataUrl: avatarJpeg,
+  });
+  await store.initialize();
+  await navigate("存折");
+  assert.equal(
+    document.querySelector(".page-head .avatar img")?.getAttribute("src"),
+    avatarJpeg,
+  );
+  assert.equal(authCalls, authBefore);
+  assert.deepEqual(avatarUploadAttempts, []);
+  await store.saveChildProfile(
+    { id: child.id, name: child.name, avatar: "av-anan" },
+    null,
+  );
+  await tick();
+  assert.equal(store.activeChild.value.avatarPhoto, undefined);
+  assert.equal(store.activeChild.value.avatar, "av-anan");
+});
+test("cloud photo uploads with token refresh and writes only a host-upload URL to the book", async () => {
+  await store.setStorageMode("cloud");
+  const child = store.activeChild.value;
+  avatarUploadAttempts = [];
+  avatarUploadUnauthorized = true;
+  await store.saveChildProfile({ id: child.id, name: child.name }, avatarJpeg);
+  await tick();
+  assert.deepEqual(avatarUploadAttempts, ["test-token", "test-token"]);
+  assert.deepEqual(cloud.children[0].avatarPhoto, {
+    kind: "cloud",
+    url: cloudAvatarUrl,
+  });
+  assert.doesNotMatch(JSON.stringify(cloud), /data:image/);
+  await store.initialize();
+  await navigate("存折");
+  assert.equal(
+    document.querySelector(".page-head .avatar img")?.getAttribute("src"),
+    cloudAvatarUrl,
+  );
+  avatarUploadRejected = true;
+  try {
+    await assert.rejects(
+      store.saveChildProfile({ id: child.id, name: "未保存" }, avatarJpeg),
+      /头像上传失败/,
+    );
+    assert.equal(store.activeChild.value.name, child.name);
+  } finally {
+    avatarUploadRejected = false;
+  }
+  const attempts = avatarUploadAttempts.length;
+  avatarUploadUnauthorized = changeAccountOnUnauthorized = true;
+  try {
+    await assert.rejects(
+      store.saveChildProfile({ id: child.id, name: child.name }, avatarJpeg),
+      /账号已改变/,
+    );
+    assert.equal(
+      avatarUploadAttempts.length,
+      attempts + 1,
+      "never retry upload against another account",
+    );
+    await assert.rejects(
+      store.saveChildProfile({ id: child.id, name: child.name }, avatarJpeg),
+      /账号已改变/,
+    );
+    assert.equal(
+      avatarUploadAttempts.length,
+      attempts + 1,
+      "check account before the first upload as well",
+    );
+    assert.ok(avatarUploadAttempts.every((token) => token === "test-token"));
+  } finally {
+    alternateAccount = changeAccountOnUnauthorized = false;
+  }
+  await store.setStorageMode("local");
 });
 test("future cloud schema cannot fall back to a writable stale cache", async () => {
   cloud = { schemaVersion: 99 };

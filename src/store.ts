@@ -1,5 +1,11 @@
 import { computed, ref } from "vue";
-import { ApiError, loadCloudData, saveCloudData } from "./api";
+import {
+  ApiError,
+  loadCloudData,
+  saveCloudData,
+  uploadCloudAvatar,
+} from "./api";
+import { normalizeAvatar } from "./avatars";
 import {
   loadLocal,
   requestUserToken,
@@ -25,6 +31,7 @@ import {
 import { SCHEMA_VERSION, makeId, makePage, makePages } from "./types.ts";
 import type {
   BookState,
+  AvatarPhoto,
   Child,
   Wish,
   RewardPayload,
@@ -183,8 +190,9 @@ async function migrate(value: unknown, key: string): Promise<BookState> {
     typeof value === "object" &&
     (value as BookState).schemaVersion !== SCHEMA_VERSION
   ) {
+    const version = Number((value as BookState).schemaVersion);
     const previousVersion =
-      Number((value as BookState).schemaVersion) === 2 ? 2 : 1;
+      Number.isInteger(version) && version >= 2 ? version : 1;
     const backupKey = `${key}:backup-v${previousVersion}`;
     if (!(await loadLocal(backupKey))) await saveLocal(backupKey, value);
     await saveLocal(key, normalized);
@@ -342,28 +350,134 @@ export function removePage(index: number): void {
   if (removeBookPage(state.value, child.id, child.pages[index]?.id))
     void persist();
 }
-export function upsertChild(input: Partial<Child> & { name: string }): void {
+type ChildProfile = Pick<Child, "name"> &
+  Partial<Pick<Child, "id" | "birth" | "hobby" | "avatar">>;
+
+async function withAvatarToken<T>(
+  run: (token: string) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const owner = account;
+  const book = state.value;
+  const check = () => {
+    signal?.throwIfAborted();
+    if (
+      storageMode.value !== "cloud" ||
+      state.value !== book ||
+      account !== owner ||
+      status.value !== "ready"
+    ) {
+      throw new Error("存档或账号已改变，请重新打开孩子设置");
+    }
+  };
+  check();
+  if (!owner || !accessToken)
+    throw new Error(
+      "云端头像需要支持插件身份的 OTools 登录，请重新登录或升级宿主",
+    );
+  // Obtain a current scoped token before an avatar operation, not only after expiration.
+  // Otherwise a still-valid token could upload a new photo to a previously signed-in account.
+  const token = async () => {
+    const auth = await requestUserToken();
+    check();
+    if (auth.openid !== owner)
+      throw new Error("登录账号已改变，请重新打开云端存档");
+    accessToken = auth.token;
+    return auth.token;
+  };
+  const first = await token();
+  let value: T;
+  try {
+    value = await run(first);
+  } catch (error) {
+    if (!(error instanceof ApiError && error.expired)) throw error;
+    check();
+    value = await run(await token());
+  }
+  check();
+  return value;
+}
+
+function writeChildProfile(
+  input: ChildProfile,
+  photo?: AvatarPhoto | null,
+): Promise<void> | undefined {
   if (!editable()) return;
   const existing = state.value.children.find((c) => c.id === input.id);
+  const name = input.name.trim() || "孩子";
+  const avatar =
+    input.avatar === "av-anan"
+      ? "av-anan"
+      : input.avatar !== undefined
+        ? "av-doudou"
+        : existing?.avatar || "av-doudou";
   if (existing) {
-    existing.name = input.name.trim() || "孩子";
-    existing.birth = input.birth || "";
-    existing.hobby = input.hobby || "";
-    existing.avatar = input.avatar || existing.avatar;
-  } else {
+    existing.name = name;
+    existing.birth = input.birth ?? existing.birth;
+    existing.hobby = input.hobby ?? existing.hobby;
+    existing.avatar = avatar;
+    if (photo === null) delete existing.avatarPhoto;
+    else if (photo) existing.avatarPhoto = photo;
+  } else if (!input.id) {
     const id = makeId();
     state.value.children.push({
       id,
-      name: input.name.trim() || "孩子",
-      birth: input.birth || "",
-      hobby: input.hobby || "",
-      avatar: input.avatar || "av-doudou",
+      name,
+      birth: input.birth ?? "",
+      hobby: input.hobby ?? "",
+      avatar,
+      ...(photo && { avatarPhoto: photo }),
       pages: makePages(),
     });
     state.value.activeId = id;
     state.value.activePageByChild[id] = 0;
+  } else {
+    return;
   }
-  void persist();
+  return persist();
+}
+
+export function upsertChild(input: ChildProfile): void {
+  void writeChildProfile(input);
+}
+
+/** undefined keeps the existing image; null switches back to the selected preset. */
+export async function saveChildProfile(
+  input: ChildProfile,
+  image?: string | null,
+  signal?: AbortSignal,
+): Promise<void> {
+  const book = state.value;
+  const key = currentKey();
+  const check = () => {
+    signal?.throwIfAborted();
+    if (
+      !editable() ||
+      state.value !== book ||
+      currentKey() !== key ||
+      (input.id && !book.children.some((c) => c.id === input.id))
+    ) {
+      throw new Error("孩子或存档已改变，请重新编辑");
+    }
+  };
+  check();
+  let photo: AvatarPhoto | null | undefined;
+  if (typeof image === "string") {
+    const valid = normalizeAvatar({ kind: "local", dataUrl: image });
+    if (!valid) throw new Error("头像格式无效，请重新选择图片");
+    photo =
+      storageMode.value === "local"
+        ? valid
+        : {
+            kind: "cloud",
+            url: await withAvatarToken(
+              (token) => uploadCloudAvatar(token, image, signal),
+              signal,
+            ),
+          };
+  } else photo = image;
+  check();
+  await writeChildProfile(input, photo);
 }
 export function removeChild(id: string): void {
   if (!editable()) return;

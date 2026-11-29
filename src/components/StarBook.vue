@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ChildAvatar from "./ChildAvatar.vue";
+import SaveIndicator from "./SaveIndicator.vue";
 import { computed, ref, watch, onBeforeUnmount, nextTick } from "vue";
 import { playFlip } from "../audio";
 import { speakTotal } from "../speech";
@@ -168,10 +170,13 @@ function speak() {
   <div class="page book-page">
     <div class="page-head">
       <div class="avatar">
-        <svg><use :href="`#${activeChild.avatar}`" /></svg>
+        <ChildAvatar :preset="activeChild.avatar" :photo="activeChild.avatarPhoto" />
       </div>
       <div>
-        <h2>{{ activeChild.name }}的存折</h2>
+        <div class="page-title-row">
+          <h2>{{ activeChild.name }}的存折</h2>
+          <SaveIndicator />
+        </div>
         <div class="sub">每一颗星，都有成长的故事</div>
       </div>
       <ChildPicker />
@@ -204,36 +209,6 @@ function speak() {
         取消
       </button>
     </div>
-    <section
-      v-if="operation && operationPages.length"
-      class="operation-receipt"
-      aria-label="本次星星操作"
-    >
-      <div>
-        <b
-          >已{{ operation.action === "reward" ? "奖励" : "扣除" }}
-          {{ operation.items.length }} 颗 · 涉及
-          {{ operationPages.length }} 页</b
-        ><button class="chip" @click="clearOperation">收起结果</button>
-      </div>
-      <p class="hint">
-        点击查看各页结果，不会重复{{
-          operation.action === "reward" ? "加星" : "扣星"
-        }}。
-      </p>
-      <div class="operation-pages">
-        <button
-          v-for="p in operationPages"
-          :key="p.id"
-          class="chip"
-          :class="{ active: p.id === activePage.id }"
-          @click="viewOperationPage(p.id)"
-        >
-          {{ p.title }} {{ operation.action === "reward" ? "+" : "−"
-          }}{{ p.count }}
-        </button>
-      </div>
-    </section>
     <div class="book-layout">
       <div class="grid-wrap book-main">
         <div class="grid-top">
@@ -313,6 +288,37 @@ function speak() {
       </aside>
     </div>
     <div class="bottom-bar">
+      <section
+        v-if="operation && operationPages.length"
+        class="operation-receipt"
+        aria-label="本次星星操作"
+      >
+        <div>
+          <b role="status"
+            >已{{ operation.action === "reward" ? "奖励" : "扣除" }}
+            {{ operation.items.length }} 颗 · 涉及
+            {{ operationPages.length }} 页</b
+          ><button class="chip" @click="clearOperation">收起结果</button>
+        </div>
+        <p class="hint">
+          点击查看各页结果，不会重复{{
+            operation.action === "reward" ? "加星" : "扣星"
+          }}。
+        </p>
+        <div class="operation-pages">
+          <button
+            v-for="p in operationPages"
+            :key="p.id"
+            class="chip"
+            :class="{ active: p.id === activePage.id }"
+            @click="viewOperationPage(p.id)"
+          >
+            {{ p.title }} {{ operation.action === "reward" ? "+" : "−"
+            }}{{ p.count }}
+          </button>
+        </div>
+      </section>
+
       <button class="btn secondary" @click="emit('kids')">孩子设置</button
       ><button class="btn secondary" @click="emit('deduct')">－ 扣除星星</button
       ><button class="btn reward-trigger" @click="emit('reward')">

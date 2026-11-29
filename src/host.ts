@@ -12,11 +12,24 @@ export interface UserServerToken {
   avatar?: string;
 }
 
+export interface UploadFileRequest {
+  accessKey: string;
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+}
+export interface UploadFileResult {
+  driver: string;
+  key: string;
+  url: string;
+}
+
 interface OToolsHostApi {
   apiVersion?: number;
   fetchUserServerTemporaryToken?(): Promise<UserServerToken>;
   getAuthCode?(): Promise<string>;
   openLoginSettings?(): Promise<void>;
+  uploadFile?(request: UploadFileRequest): Promise<UploadFileResult>;
   getPluginLocalStateValue?(
     plugin?: string,
     key?: string,
@@ -38,6 +51,15 @@ const getHost = (): OToolsHostApi | undefined =>
   typeof window === "undefined" ? undefined : (window as OToolsWindow).otools;
 
 export const hostApiVersion = (): number => getHost()?.apiVersion ?? 0;
+
+export async function uploadFile(
+  request: UploadFileRequest,
+): Promise<UploadFileResult> {
+  const host = getHost();
+  if (!host?.uploadFile)
+    throw new Error("当前 OTools 宿主不支持云端直传，请升级宿主");
+  return host.uploadFile(request);
+}
 
 export interface LoginRequiredError extends Error {
   reason?: string;

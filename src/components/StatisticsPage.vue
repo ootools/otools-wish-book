@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SaveIndicator from "./SaveIndicator.vue";
 import { computed, ref, watch } from "vue";
 import { state, activeChild, bookBalance } from "../store";
 import { buildBuckets, periodRange, type Period } from "../statistics";
@@ -47,7 +48,10 @@ const balance = computed(() =>
   <div class="page">
     <div class="page-head">
       <div>
-        <h2>成长统计</h2>
+        <div class="page-title-row">
+          <h2>成长统计</h2>
+          <SaveIndicator />
+        </div>
         <div class="sub">{{ activeChild.name }} · 按真实操作时间统计</div>
       </div>
       <ChildPicker />

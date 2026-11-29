@@ -24,3 +24,49 @@ test("certificate threshold is based on earned stars and printable output escape
   assert.ok(html.includes("210mm"));
   assert.ok(html.includes("A4 landscape"));
 });
+
+test("presets produce three distinct, self-contained vector layouts on A4", () => {
+  for (const [template, theme, art] of [
+    ["month", "honor", "laurels"],
+    ["week", "starlight", "constellation"],
+    ["custom", "growth", "botanical"],
+  ]) {
+    const config = presetCertificate(template, new Date(2026, 10, 29));
+    const html = certificateHtml(config, "小满", 30);
+    assert.match(
+      html,
+      new RegExp(`<article class="certificate-paper certificate--${theme}"`),
+    );
+    assert.match(html, new RegExp(`<svg[^>]+data-art="${art}"`));
+    assert.ok(html.includes("小满"));
+    assert.ok(html.includes(config.title));
+    assert.doesNotMatch(html, /(?:src|href)=["']https?:/);
+    assert.doesNotMatch(html, /预览 · 尚未达标/);
+  }
+});
+
+test("an unqualified award is clearly marked and never claims the threshold was met", () => {
+  const config = presetCertificate("month", new Date(2026, 10, 29));
+  const html = certificateHtml(config, "小满", 3);
+  assert.match(html, /预览 · 尚未达标/);
+  assert.doesNotMatch(html, /达到 30 颗奖励标准/);
+  const fallback = certificateHtml(
+    { ...config, template: "__proto__", threshold: "<b>x</b>" },
+    "小满",
+    30,
+  );
+  assert.match(fallback, /certificate--growth/);
+  assert.doesNotMatch(fallback, /<b>x<\/b>/);
+});
+
+test("preview has no print instructions and uses the same certificate markup as export", () => {
+  const config = presetCertificate("week", new Date(2026, 10, 29));
+  const exported = certificateHtml(config, "小满", 5);
+  const preview = certificateHtml(config, "小满", 5, { preview: true });
+  assert.ok(exported.includes('<p class="print-hint">'));
+  assert.ok(!preview.includes('<p class="print-hint">'));
+  assert.equal(
+    preview.match(/<article[\s\S]*<\/article>/)?.[0],
+    exported.match(/<article[\s\S]*<\/article>/)?.[0],
+  );
+});

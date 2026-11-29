@@ -5,6 +5,9 @@
  * opaque accessToken 和 pseudonymous openid，uid 留在 xycloud 服务端。
  * 业务数据不放在 otools 平台模块，路由与表都属于 wishbook 模块。
  */
+import { avatarBase64, isCloudAvatarUrl } from "./avatars.ts";
+import { uploadFile } from "./host.ts";
+
 const API_BASE = "https://otools-api.lingyun.net/api/v1";
 const DATA_KEY = "book-v1";
 
@@ -29,14 +32,14 @@ export class ApiError extends Error {
 
 async function request<T>(
   path: string,
-  body?: Record<string, unknown>,
+  body: Record<string, unknown>,
 ): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
-      method: body ? "POST" : "GET",
+      method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: body ? JSON.stringify(body) : undefined,
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(15000),
     });
   } catch (error) {
@@ -90,4 +93,45 @@ export async function saveCloudData<T>(
     key: DATA_KEY,
     value: JSON.stringify(value),
   });
+}
+
+export async function uploadCloudAvatar(
+  accessKey: string,
+  photo: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  signal?.throwIfAborted();
+  const dataBase64 = avatarBase64(photo);
+  try {
+    const result = await uploadFile({
+      accessKey,
+      name: "avatar.jpg",
+      mimeType: "image/jpeg",
+      dataBase64,
+    });
+    signal?.throwIfAborted();
+    if (
+      !isCloudAvatarUrl(result?.url) ||
+      new URL(result.url).pathname !== `/${result.key}`
+    ) {
+      throw new Error("头像上传未返回有效图片地址");
+    }
+    return result.url;
+  } catch (error) {
+    signal?.throwIfAborted();
+    // Tauri serializes the host's structured error without exposing signed URLs.
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === 401
+    )
+      throw new ApiError("插件上传令牌已过期", 401);
+    if (error instanceof Error) throw error;
+    const failure = error as { code?: number; message?: string } | undefined;
+    throw new ApiError(
+      failure?.message || "头像上传失败",
+      Number(failure?.code) || 500,
+    );
+  }
 }

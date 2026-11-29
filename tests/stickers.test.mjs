@@ -27,17 +27,31 @@ const setup = () => {
     target: { childId: child.id, pageId: child.pages[0].id },
   };
 };
-test("seven sticker types include red and orange; rainbow keeps its stored key with a new display name", () => {
+test("eight sticker types include a separate colorful star; legacy rainbow is the diamond star", () => {
   assert.deepEqual(
     new Set(STICKERS.map((s) => s.type)),
-    new Set(["yellow", "red", "orange", "purple", "blue", "green", "rainbow"]),
+    new Set([
+      "yellow",
+      "red",
+      "orange",
+      "purple",
+      "blue",
+      "green",
+      "colorful",
+      "rainbow",
+    ]),
   );
   assert.equal(stickerLabel("red"), "红色星");
   assert.equal(stickerLabel("orange"), "橙色星");
-  assert.equal(stickerLabel("rainbow"), "炫酷星");
+  assert.equal(stickerLabel("rainbow"), "钻石星");
+  assert.equal(stickerLabel("colorful"), "彩色星");
+  assert.equal(emptyCounts().colorful, 0);
   assert.equal(emptyCounts().red, 0);
   assert.equal(emptyCounts().orange, 0);
-  assert.equal(totalCounts({ yellow: 1, red: 2, orange: 3, rainbow: 4 }), 10);
+  assert.equal(
+    totalCounts({ yellow: 1, red: 2, orange: 3, rainbow: 4, colorful: 5 }),
+    15,
+  );
 });
 test("red and orange have independent cross-page rewards, deductions, wish requirements and rule snapshots", () => {
   const { state, child, target } = setup();
@@ -133,11 +147,12 @@ test("existing rainbow balance, wish, rule and history identities are retained w
   // A real previous-version history contains only the original five count keys.
   delete state.history[0].counts.red;
   delete state.history[0].counts.orange;
+  delete state.history[0].counts.colorful;
   const source = JSON.parse(JSON.stringify(state));
   source.schemaVersion = 2;
   const restored = normalizeState(source);
-  assert.equal(restored.schemaVersion, 3);
-  assert.deepEqual(restored, { ...source, schemaVersion: 3 });
+  assert.equal(restored.schemaVersion, 4);
+  assert.deepEqual(restored, { ...source, schemaVersion: 4 });
   assert.equal(restored.history.length, 1);
   assert.equal(restored.history[0].id, state.history[0].id);
   assert.equal(
@@ -186,7 +201,8 @@ test("new colors participate in statistics and certificates with correct names a
   for (const [type, label] of [
     ["red", "红色星"],
     ["orange", "橙色星"],
-    ["rainbow", "炫酷星"],
+    ["rainbow", "钻石星"],
+    ["colorful", "彩色星"],
   ])
     assert.ok(
       certificateHtml(

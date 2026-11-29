@@ -1,20 +1,14 @@
 <script setup lang="ts">
 import {
   computed,
+  provide,
   watch,
   nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
 } from "vue";
-import {
-  playDeduct,
-  playRedeem,
-  playStick,
-  unlockAudio,
-  soundEnabled,
-  setSoundEnabled,
-} from "./audio";
+import { playDeduct, playRedeem, playStick, unlockAudio } from "./audio";
 import RuleSettings from "./components/RuleSettings.vue";
 import HistoryPage from "./components/HistoryPage.vue";
 import StatisticsPage from "./components/StatisticsPage.vue";
@@ -46,19 +40,11 @@ import {
   setActivePage,
   saveStatus,
   retryPersist,
-  exportBackup,
   flushPersist,
 } from "./store";
 
-type View =
-  | "cover"
-  | "book"
-  | "kids"
-  | "wishes"
-  | "rules"
-  | "history"
-  | "statistics"
-  | "certificate";
+import { navigationKey, type View } from "./navigation";
+
 const view = ref<View>("cover");
 const bookRef = ref<InstanceType<typeof StarBook> | null>(null);
 const rewardOpen = ref(false);
@@ -79,14 +65,7 @@ watch(status, (s) => {
     redeemId.value = "";
   }
 });
-const navigation: { id: View; label: string }[] = [
-  { id: "book", label: "存折" },
-  { id: "wishes", label: "心愿" },
-  { id: "rules", label: "规则" },
-  { id: "history", label: "日志" },
-  { id: "statistics", label: "统计" },
-  { id: "certificate", label: "奖状" },
-];
+provide(navigationKey, { view, go: chooseView });
 function openHistory(id?: string) {
   historySticker.value = id || "";
   view.value = "history";
@@ -240,9 +219,7 @@ const stick = (payload: RewardPayload): void => {
   rewardOpen.value = false;
   playStick(result.items.length);
   showOperation(result, sheetTarget.value);
-  notify(
-    `已贴上 ${result.items.length} 颗星星，共 ${new Set(result.items.map((i) => i.pageId)).size} 页`,
-  );
+  toast.value = "";
 };
 const deduct = (payload: RewardPayload): void => {
   unlockAudio();
@@ -255,9 +232,7 @@ const deduct = (payload: RewardPayload): void => {
   rewardOpen.value = false;
   playDeduct();
   showOperation(result, sheetTarget.value);
-  notify(
-    `已扣除 ${result.items.length} 颗星星，共 ${new Set(result.items.map((i) => i.pageId)).size} 页`,
-  );
+  toast.value = "";
 };
 const confirmRedeem = async (): Promise<void> => {
   unlockAudio();
@@ -310,34 +285,12 @@ const confirmRedeem = async (): Promise<void> => {
       <button class="btn" @click="retryInitialize">重试打开</button>
     </div>
     <template v-else>
-      <header :inert="rewardOpen || !!redeemWish" class="app-toolbar">
-        <nav class="app-nav" aria-label="功能导航">
-          <button
-            v-for="item in navigation"
-            :key="item.id"
-            class="chip"
-            :class="{ active: view === item.id }"
-            @click="chooseView(item.id)"
-          >{{ item.label }}</button>
-        </nav>
-        <div class="toolbar-actions">
-          <span
-            class="save-indicator"
-            :class="{ saving: saveStatus.state === 'saving', failed: saveStatus.state === 'error' }"
-            role="status"
-            :title="saveStatus.state === 'error' ? saveStatus.error : '存折自动保存'"
-            :aria-label="saveStatus.state === 'saving' ? '正在保存' : saveStatus.state === 'error' ? '保存失败' : '已保存'"
-          ><i aria-hidden="true" /><span class="save-label">{{ saveStatus.state === 'saving' ? '保存中' : saveStatus.state === 'error' ? '保存失败' : '已保存' }}</span></span>
-          <button class="chip backup-button" aria-label="导出完整备份" title="导出完整 JSON 备份" @click="exportBackup">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4" /></svg>
-            导出备份
-          </button>
-          <button class="chip sound-toggle" :aria-pressed="soundEnabled" @click="setSoundEnabled(!soundEnabled)">
-            {{ soundEnabled ? "🔊 音效开" : "🔇 音效关" }}
-          </button>
-        </div>
-      </header>
-      <div v-if="saveStatus.state === 'error'" :inert="rewardOpen || !!redeemWish" class="save-error" role="alert">
+      <div
+        v-if="saveStatus.state === 'error'"
+        :inert="rewardOpen || !!redeemWish"
+        class="save-error"
+        role="alert"
+      >
         <span>{{ saveStatus.error }}</span>
         <button class="chip" @click="retryPersist">重试保存</button>
       </div>
