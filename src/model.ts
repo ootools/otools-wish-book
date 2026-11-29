@@ -1,4 +1,5 @@
 import {
+  SCHEMA_VERSION,
   makeId,
   makePages,
   makePage,
@@ -39,7 +40,7 @@ const rules = (): RewardRule[] =>
     enabled: true,
   }));
 export const defaultState = (): BookState => ({
-  schemaVersion: 2,
+  schemaVersion: SCHEMA_VERSION,
   children: [
     {
       id: "child-zihan",
@@ -126,11 +127,11 @@ const eventOf = (
 export function normalizeState(value: unknown): BookState {
   if (!value || typeof value !== "object") return defaultState();
   const source = value as Partial<BookState>;
-  if (Number(source.schemaVersion) > 2)
+  if (Number(source.schemaVersion) > SCHEMA_VERSION)
     throw new UnsupportedSchemaError(
       "存档版本较新，请升级插件后打开，原始数据未覆盖",
     );
-  const modern = source.schemaVersion === 2;
+  const modern = Number(source.schemaVersion) >= 2;
   const history: HistoryEvent[] =
     modern && Array.isArray(source.history) ? clone(source.history) : [];
   const childIds = new Set<string>();
@@ -224,7 +225,7 @@ export function normalizeState(value: unknown): BookState {
       };
     });
   return {
-    schemaVersion: 2,
+    schemaVersion: SCHEMA_VERSION,
     children,
     activeId: children.some((c) => c.id === source.activeId)
       ? source.activeId!

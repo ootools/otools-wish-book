@@ -1,4 +1,11 @@
-export type StickerType = "yellow" | "purple" | "blue" | "green" | "rainbow";
+export type StickerType =
+  | "yellow"
+  | "red"
+  | "orange"
+  | "purple"
+  | "blue"
+  | "green"
+  | "rainbow";
 export type StickerCounts = Record<StickerType, number>;
 export type SlotState = "empty" | "star" | "redeemed";
 export interface StarSlot {
@@ -83,7 +90,7 @@ export interface CertificateConfig {
   awardDate: string;
 }
 export interface BookState {
-  schemaVersion: 2;
+  schemaVersion: 3;
   children: Child[];
   activeId: string;
   activePageByChild: Record<string, number>;
@@ -132,6 +139,7 @@ export interface PluginProfile {
   avatar?: string;
   official?: boolean;
 }
+export const SCHEMA_VERSION = 3;
 export const SLOT_COUNT = 32;
 export const MAX_OPERATION_COUNT = 999;
 export const DEFAULT_PAGE_COUNT = 3;

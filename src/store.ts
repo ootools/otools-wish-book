@@ -22,7 +22,7 @@ import {
   deleteRule,
   moveRule,
 } from "./model.ts";
-import { makeId, makePage, makePages } from "./types.ts";
+import { SCHEMA_VERSION, makeId, makePage, makePages } from "./types.ts";
 import type {
   BookState,
   Child,
@@ -181,10 +181,12 @@ async function migrate(value: unknown, key: string): Promise<BookState> {
   if (
     value &&
     typeof value === "object" &&
-    (value as BookState).schemaVersion !== 2
+    (value as BookState).schemaVersion !== SCHEMA_VERSION
   ) {
-    if (!(await loadLocal(`${key}:backup-v1`)))
-      await saveLocal(`${key}:backup-v1`, value);
+    const previousVersion =
+      Number((value as BookState).schemaVersion) === 2 ? 2 : 1;
+    const backupKey = `${key}:backup-v${previousVersion}`;
+    if (!(await loadLocal(backupKey))) await saveLocal(backupKey, value);
     await saveLocal(key, normalized);
   }
   return normalized;
@@ -246,7 +248,7 @@ async function runInitialize(): Promise<void> {
           ? await migrate(cached, key)
           : defaultState();
       status.value = "ready";
-      if (!remote || remote.schemaVersion !== 2) await persist();
+      if (!remote || remote.schemaVersion !== SCHEMA_VERSION) await persist();
       else {
         try {
           await saveLocal(key, snapshot());

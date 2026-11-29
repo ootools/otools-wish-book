@@ -333,7 +333,7 @@ test("legacy cloud migration is persisted once so reload cannot recreate history
   localStorage.removeItem("wish-book:test-account:journal");
   await store.setStorageMode("cloud");
   const first = store.state.value.history[0].id;
-  assert.equal(cloud.schemaVersion, 2);
+  assert.equal(cloud.schemaVersion, 3);
   await store.initialize();
   assert.equal(store.state.value.history[0].id, first);
   await store.setStorageMode("local");
@@ -583,6 +583,137 @@ test("full starting pages jump to the first affected page and obsolete receipts 
     await store.persist();
     await tick();
   }
+});
+test("red, orange and cool stars are available throughout rewards, wishes, rules, history, charts and awards", async () => {
+  const previous = JSON.parse(JSON.stringify(store.state.value));
+  try {
+    store.state.value = defaultState();
+    await store.persist();
+    await tick();
+    await click("存折", document.querySelector("nav"));
+    for (const label of ["红色星", "橙色星", "炫酷星"]) {
+      await click("＋ 奖励星星");
+      const picker = document.querySelector(".sticker-picker");
+      assert.equal(picker.querySelectorAll("button").length, 7);
+      await click(label, document.querySelector("[role=dialog]"));
+      await input("#reward-count", 2);
+      await click("贴上星星");
+    }
+    assert.equal(store.bookBalance.value.red, 2);
+    assert.equal(store.bookBalance.value.orange, 2);
+    assert.equal(store.bookBalance.value.rainbow, 2);
+    const cool = document.querySelector('.star-slot svg[aria-label="炫酷星"]');
+    assert.ok(cool?.classList.contains("is-cool"));
+    assert.ok(cool.querySelector(".cool-halo"));
+    assert.ok(cool.querySelector(".cool-sparkles"));
+    assert.ok(cool.querySelector(".cool-sheen"));
+    const ids = [...document.querySelectorAll(".sticker-icon [id]")].map(
+      (el) => el.id,
+    );
+    assert.equal(
+      ids.length,
+      new Set(ids).size,
+      "SVG paint/clip IDs remain unique",
+    );
+    await click("心愿", document.querySelector("nav"));
+    await click("＋ 新增心愿");
+    await input("#wish-name", "七彩心愿");
+    await input("#need-yellow", 0);
+    await input("#need-red", 1);
+    await input("#need-orange", 1);
+    await input("#need-rainbow", 1);
+    await click("保存心愿");
+    const card = [...document.querySelectorAll(".wish-card")].find((el) =>
+      el.textContent.includes("七彩心愿"),
+    );
+    await click("兑换心愿", card);
+    await click("确认兑换");
+    assert.equal(store.bookBalance.value.red, 1);
+    assert.equal(store.bookBalance.value.orange, 1);
+    assert.equal(store.bookBalance.value.rainbow, 1);
+    const grey = document.querySelector(
+      '.star-slot.redeemed svg[aria-label="炫酷星"]',
+    );
+    assert.ok(grey);
+    assert.ok(!grey.classList.contains("is-cool"));
+    assert.ok(!grey.querySelector(".cool-halo"), "redeemed stars do not glow");
+    assert.ok(!grey.querySelector(".cool-sparkles"));
+    await click("规则", document.querySelector("nav"));
+    await click("＋ 新增规则");
+    await input("#rule-name", "红星规则");
+    await click("红色星", document.querySelector("[role=dialog]"));
+    await click("保存规则");
+    assert.equal(store.state.value.rules.at(-1).type, "red");
+    await click("日志", document.querySelector("nav"));
+    assert.ok(
+      document.querySelector(".filters").textContent.includes("炫酷星"),
+    );
+    assert.ok(
+      document.querySelector(".filters").textContent.includes("红色星"),
+    );
+    await click("统计", document.querySelector("nav"));
+    const types = document.querySelectorAll(".filters select")[1];
+    assert.ok(types.textContent.includes("橙色星"));
+    types.value = "orange";
+    types.dispatchEvent(new win.Event("change", { bubbles: true }));
+    await tick();
+    assert.equal(document.querySelector(".metric-grid b").textContent, "2");
+    await click("奖状", document.querySelector("nav"));
+    await input("#cert-type", "red");
+    assert.ok(
+      document.querySelector("#cert-type").textContent.includes("炫酷星"),
+    );
+    assert.ok(document.querySelector("iframe").srcdoc.includes("红色星"));
+    await store.initialize();
+    await tick();
+    assert.equal(store.bookBalance.value.red, 1);
+    assert.equal(store.bookBalance.value.orange, 1);
+    assert.equal(store.bookBalance.value.rainbow, 1);
+  } finally {
+    store.state.value = previous;
+    await store.persist();
+    await tick();
+  }
+});
+test("five-color cloud migration preserves original history with a backup and writes a protected schema", async () => {
+  const local = JSON.parse(JSON.stringify(store.state.value));
+  const old = defaultState();
+  old.schemaVersion = 2;
+  old.children[0].pages[0].slots[0] = {
+    state: "star",
+    type: "rainbow",
+    stickerId: "old-rainbow",
+    sourceEventId: "old-event",
+    note: "原彩虹星",
+  };
+  old.history = [
+    {
+      id: "old-event",
+      childId: old.activeId,
+      childName: old.children[0].name,
+      action: "reward",
+      at: 100,
+      note: "原彩虹星",
+      counts: { yellow: 0, purple: 0, blue: 0, green: 0, rainbow: 1 },
+      items: [],
+    },
+  ];
+  cloud = structuredClone(old);
+  disk.delete("wish-book:test-account");
+  disk.delete("wish-book:test-account:pending");
+  disk.delete("wish-book:test-account:backup-v2");
+  localStorage.removeItem("wish-book:test-account:journal");
+  await store.setStorageMode("cloud");
+  assert.equal(store.state.value.schemaVersion, 3);
+  assert.equal(cloud.schemaVersion, 3);
+  assert.deepEqual(disk.get("wish-book:test-account:backup-v2"), old);
+  assert.equal(store.bookBalance.value.rainbow, 1);
+  assert.equal(store.state.value.history.length, 1);
+  assert.equal(store.state.value.history[0].id, "old-event");
+  await store.initialize();
+  assert.equal(store.state.value.history.length, 1);
+  await store.setStorageMode("local");
+  assert.deepEqual(JSON.parse(JSON.stringify(store.state.value)), local);
 });
 test("future cloud schema cannot fall back to a writable stale cache", async () => {
   cloud = { schemaVersion: 99 };

@@ -41,7 +41,7 @@ test("legacy slots migrate to yellow without losing original note, dates or comp
     wishes: [{ id: "w", name: "书", cost: 10, done: true, doneAt: NOW }],
   };
   const state = normalizeState(old);
-  assert.equal(state.schemaVersion, 2);
+  assert.equal(state.schemaVersion, 3);
   assert.equal(state.children[0].pages[0].slots.length, 32);
   assert.equal(state.children[0].pages[0].slots[0].type, "yellow");
   assert.equal(state.children[0].pages[0].slots[0].note, "阅读");
@@ -62,9 +62,17 @@ test("normalization deduplicates pages and tolerates null slots without inventin
   assert.throws(() => normalizeState({ schemaVersion: 99 }), /版本/);
 });
 
-test("each of the five sticker types has independent balance and provenance", () => {
+test("each of the seven sticker types has independent balance and provenance", () => {
   const { state, child, target } = fixture();
-  for (const type of ["yellow", "purple", "blue", "green", "rainbow"]) {
+  for (const type of [
+    "yellow",
+    "red",
+    "orange",
+    "purple",
+    "blue",
+    "green",
+    "rainbow",
+  ]) {
     const result = rewardStars(
       state,
       target,
@@ -80,7 +88,7 @@ test("each of the five sticker types has independent balance and provenance", ()
     );
     assert.equal(availableByType(child)[type], 2);
   }
-  assert.equal(state.history.length, 5);
+  assert.equal(state.history.length, 7);
 });
 
 test("reward and deduction reject partial, invalid and wrong-target transactions", () => {
