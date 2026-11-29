@@ -160,7 +160,7 @@ const save = (): void => {
     <div v-if="deleteTarget" class="sheet-mask" @click.self="cancelDelete">
       <div class="sheet">
         <h3>删除孩子</h3>
-        <div class="hint">删除「{{ deleteTarget.name }}」会移除 TA 的整份存折与所有页，不可恢复。</div>
+        <div class="hint">删除「{{ deleteTarget.name }}」会移除 TA 的整份存折与所有页，余额不可恢复；历史日志仍然保留。</div>
         <div class="hint danger">请在 <b>{{ deleteLeft }}</b> 秒内输入名字「{{ deleteTarget.name }}」确认，超时自动取消。</div>
         <div class="field">
           <label>输入孩子名字</label>

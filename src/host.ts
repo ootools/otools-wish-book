@@ -17,8 +17,17 @@ interface OToolsHostApi {
   fetchUserServerTemporaryToken?(): Promise<UserServerToken>;
   getAuthCode?(): Promise<string>;
   openLoginSettings?(): Promise<void>;
-  getPluginLocalStateValue?(plugin?: string, key?: string, scheme?: string | null): Promise<unknown | null>;
-  savePluginLocalStateValue?(plugin?: string, key?: string, value?: unknown, scheme?: string | null): Promise<void>;
+  getPluginLocalStateValue?(
+    plugin?: string,
+    key?: string,
+    scheme?: string | null,
+  ): Promise<unknown | null>;
+  savePluginLocalStateValue?(
+    plugin?: string,
+    key?: string,
+    value?: unknown,
+    scheme?: string | null,
+  ): Promise<void>;
 }
 
 interface OToolsWindow extends Window {
@@ -26,7 +35,7 @@ interface OToolsWindow extends Window {
 }
 
 const getHost = (): OToolsHostApi | undefined =>
-  typeof window === 'undefined' ? undefined : (window as OToolsWindow).otools;
+  typeof window === "undefined" ? undefined : (window as OToolsWindow).otools;
 
 export const hostApiVersion = (): number => getHost()?.apiVersion ?? 0;
 
@@ -37,7 +46,7 @@ export interface LoginRequiredError extends Error {
 /** 未登录时由宿主打开设置 → 用户页；老宿主无此 API 时静默降级。 */
 export async function openLoginSettings(): Promise<void> {
   const host = getHost();
-  if (typeof host?.openLoginSettings === 'function') {
+  if (typeof host?.openLoginSettings === "function") {
     await host.openLoginSettings();
   }
 }
@@ -46,13 +55,13 @@ export async function openLoginSettings(): Promise<void> {
 export async function requestUserToken(): Promise<UserServerToken> {
   const host = getHost();
   try {
-    if (typeof host?.fetchUserServerTemporaryToken === 'function') {
+    if (typeof host?.fetchUserServerTemporaryToken === "function") {
       const result = await host.fetchUserServerTemporaryToken();
       if (result?.token) {
         return result;
       }
     }
-    if (typeof host?.getAuthCode === 'function') {
+    if (typeof host?.getAuthCode === "function") {
       const token = await host.getAuthCode();
       if (token) {
         return { token, expireIn: 7200 };
@@ -60,36 +69,32 @@ export async function requestUserToken(): Promise<UserServerToken> {
     }
   } catch (error) {
     const err = error as LoginRequiredError;
-    if (!err.reason && /登录|未授权|unauthor/i.test(err.message || '')) {
-      err.reason = 'not_logged_in';
+    if (!err.reason && /登录|未授权|unauthor/i.test(err.message || "")) {
+      err.reason = "not_logged_in";
     }
     throw err;
   }
-  throw new Error('当前 OTools 宿主版本不支持插件登录，请升级到支持 apiVersion 6 的版本');
+  throw new Error(
+    "当前 OTools 宿主版本不支持插件登录，请升级到支持 apiVersion 6 的版本",
+  );
 }
 
 /** 本地缓存只按 openid 命名，openid 是 pseudonymous，不是 uid。 */
 export async function loadLocal<T>(key: string): Promise<T | null> {
   const host = getHost();
-  if (typeof host?.getPluginLocalStateValue !== 'function') {
-    return null;
-  }
-  try {
+  if (typeof host?.getPluginLocalStateValue === "function") {
     const value = await host.getPluginLocalStateValue(undefined, key, null);
-    return value && typeof value === 'object' ? (value as T) : null;
-  } catch {
-    return null;
+    return value && typeof value === "object" ? (value as T) : null;
   }
+  const raw = localStorage.getItem(key);
+  return raw ? (JSON.parse(raw) as T) : null;
 }
 
 export async function saveLocal<T>(key: string, value: T): Promise<void> {
   const host = getHost();
-  if (typeof host?.savePluginLocalStateValue !== 'function') {
-    return;
-  }
-  try {
+  if (typeof host?.savePluginLocalStateValue === "function") {
     await host.savePluginLocalStateValue(undefined, key, value, null);
-  } catch {
-    // 云端已保存，本地缓存失败不影响主流程。
+  } else {
+    localStorage.setItem(key, JSON.stringify(value));
   }
 }

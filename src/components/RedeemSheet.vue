@@ -1,28 +1,49 @@
 <script setup lang="ts">
-import type { Wish } from '../types';
-
-defineProps<{ wish: Wish; available: number; childName: string; pageNumber: number }>();
-const emit = defineEmits<{
-  (e: 'close'): void;
-  (e: 'confirm'): void;
+import { computed } from "vue";
+import type { Wish, StickerCounts } from "../types";
+import { STICKERS } from "../stickers";
+import StickerIcon from "./StickerIcon.vue";
+const props = defineProps<{
+  wish: Wish;
+  available: StickerCounts;
+  childName: string;
 }>();
+const emit = defineEmits<{ (e: "close"): void; (e: "confirm"): void }>();
+const ready = computed(
+  () =>
+    !props.wish.done &&
+    STICKERS.every(
+      (s) => props.available[s.type] >= (props.wish.requirements[s.type] || 0),
+    ),
+);
 </script>
-
 <template>
   <div class="sheet-mask" @click.self="emit('close')">
-    <div class="sheet">
-      <h3>兑换心愿券</h3>
-      <div class="hint">将从「{{ childName }}」存折第 {{ pageNumber }} 页扣除星星</div>
+    <section class="sheet" role="dialog" aria-label="兑换心愿确认">
+      <h3>兑现一个小心愿</h3>
+      <p class="hint">
+        将从 {{ childName }} 的整本存折按页顺序兑换，不使用其他孩子的贴纸。
+      </p>
       <div class="ticket">
         <h4>{{ wish.name }}</h4>
-        <div class="cost"><svg><use href="#ic-star" /></svg>消耗 {{ wish.cost }} 颗星</div>
-        <p style="font-size: 11px; color: var(--text-2); margin-top: 10px;">✂ 撕下此券即可兑换</p>
+        <div class="requirements">
+          <div
+            v-for="s in STICKERS.filter((s) => wish.requirements[s.type])"
+            :key="s.type"
+          >
+            <StickerIcon :type="s.type" />{{ s.label }} ×
+            {{ wish.requirements[s.type] }}
+            <small>可用 {{ available[s.type] }}</small>
+          </div>
+        </div>
       </div>
-      <div class="hint">当前页可用 {{ available }} 颗 · 兑换后这些星星将盖章变灰</div>
+      <p class="hint">贴星原因和时间保留，兑换记录可在日志追溯。</p>
       <div class="sheet-actions">
-        <button class="btn secondary" type="button" @click="emit('close')">再想想</button>
-        <button class="btn" type="button" :disabled="available < wish.cost" @click="emit('confirm')">确认兑换</button>
+        <button class="btn secondary" @click="emit('close')">取消</button
+        ><button class="btn" :disabled="!ready" @click="emit('confirm')">
+          确认兑换
+        </button>
       </div>
-    </div>
+    </section>
   </div>
 </template>

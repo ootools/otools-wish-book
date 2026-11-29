@@ -1,41 +1,126 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import { playDeduct, playRedeem, playStick } from './audio';
-import CoverPage from './components/CoverPage.vue';
-import KidsSettings from './components/KidsSettings.vue';
-import LoginPrompt from './components/LoginPrompt.vue';
-import RedeemSheet from './components/RedeemSheet.vue';
-import RewardSheet from './components/RewardSheet.vue';
-import StarBook from './components/StarBook.vue';
-import WishList from './components/WishList.vue';
-import { hostApiVersion, openLoginSettings } from './host';
+import {
+  computed,
+  watch,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+} from "vue";
+import {
+  playDeduct,
+  playRedeem,
+  playStick,
+  unlockAudio,
+  soundEnabled,
+  setSoundEnabled,
+} from "./audio";
+import RuleSettings from "./components/RuleSettings.vue";
+import HistoryPage from "./components/HistoryPage.vue";
+import StatisticsPage from "./components/StatisticsPage.vue";
+import CertificatePage from "./components/CertificatePage.vue";
+import { availableByType } from "./model";
+import { emptyCounts } from "./stickers";
+import type { OperationTarget, RewardPayload } from "./types";
+import CoverPage from "./components/CoverPage.vue";
+import KidsSettings from "./components/KidsSettings.vue";
+import LoginPrompt from "./components/LoginPrompt.vue";
+import RedeemSheet from "./components/RedeemSheet.vue";
+import RewardSheet from "./components/RewardSheet.vue";
+import StarBook from "./components/StarBook.vue";
+import WishList from "./components/WishList.vue";
+import { hostApiVersion, openLoginSettings } from "./host";
 import {
   activeChild,
-  activePage,
-  availableStars,
   dismissLoginPrompt,
   initialize,
   loginPrompt,
-  pageIndex,
-  previewDeductSlots,
-  previewStarSlots,
-  commitDeduct,
+  reward,
+  deduct as deductOperation,
   redeem,
   setStorageMode,
   state,
   status,
-  storageMode,
   lastError,
-} from './store';
+  currentTarget,
+  saveStatus,
+  retryPersist,
+  exportBackup,
+  flushPersist,
+} from "./store";
 
-type View = 'cover' | 'book' | 'kids' | 'wishes';
-const view = ref<View>('cover');
+type View =
+  | "cover"
+  | "book"
+  | "kids"
+  | "wishes"
+  | "rules"
+  | "history"
+  | "statistics"
+  | "certificate";
+const view = ref<View>("cover");
 const bookRef = ref<InstanceType<typeof StarBook> | null>(null);
 const rewardOpen = ref(false);
-const rewardMode = ref<'reward' | 'deduct'>('reward');
-const redeemId = ref('');
-const toast = ref('');
-const redeemWish = computed(() => state.value.wishes.find((wish) => wish.id === redeemId.value));
+const rewardMode = ref<"reward" | "deduct">("reward");
+const redeemId = ref("");
+const sheetTarget = ref<OperationTarget | null>(null);
+const redeemChildId = ref("");
+const historySticker = ref("");
+const sheetChild = computed(() =>
+  state.value.children.find((c) => c.id === sheetTarget.value?.childId),
+);
+const sheetPage = computed(() =>
+  sheetChild.value?.pages.find((p) => p.id === sheetTarget.value?.pageId),
+);
+const sheetPageNumber = computed(
+  () =>
+    (sheetChild.value?.pages.findIndex(
+      (p) => p.id === sheetTarget.value?.pageId,
+    ) ?? 0) + 1,
+);
+const redeemChild = computed(() =>
+  state.value.children.find((c) => c.id === redeemChildId.value),
+);
+const redeemBalance = computed(() =>
+  redeemChild.value ? availableByType(redeemChild.value) : emptyCounts(),
+);
+watch(status, (s) => {
+  if (s !== "ready") {
+    rewardOpen.value = false;
+    redeemId.value = "";
+  }
+});
+const pageBalance = computed(() => {
+  const result = emptyCounts();
+  sheetPage.value?.slots.forEach((s) => {
+    if (s.state === "star") result[s.type || "yellow"]++;
+  });
+  return result;
+});
+const navigation: { id: View; label: string }[] = [
+  { id: "book", label: "存折" },
+  { id: "wishes", label: "心愿" },
+  { id: "rules", label: "规则" },
+  { id: "history", label: "日志" },
+  { id: "statistics", label: "统计" },
+  { id: "certificate", label: "奖状" },
+];
+function openHistory(id?: string) {
+  historySticker.value = id || "";
+  view.value = "history";
+}
+function chooseView(id: View) {
+  if (id === "history") historySticker.value = "";
+  view.value = id;
+}
+function openRedeem(id: string) {
+  redeemId.value = id;
+  redeemChildId.value = activeChild.value.id;
+}
+const toast = ref("");
+const redeemWish = computed(() =>
+  state.value.wishes.find((wish) => wish.id === redeemId.value),
+);
 
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let loginWatchTimer: ReturnType<typeof setInterval> | null = null;
@@ -52,7 +137,7 @@ const startLoginWatch = (): void => {
   stopLoginWatch();
   loginWatchTimer = setInterval(() => {
     void initialize().then(() => {
-      if (status.value !== 'login') {
+      if (status.value !== "login") {
         stopLoginWatch();
       }
     });
@@ -61,7 +146,7 @@ const startLoginWatch = (): void => {
 
 /** 从设置页登录回来后自动重试，用户无需再点一次。 */
 const retryOnReturn = (): void => {
-  if (status.value !== 'login') {
+  if (status.value !== "login") {
     return;
   }
   if (retryTimer) {
@@ -69,27 +154,30 @@ const retryOnReturn = (): void => {
   }
   retryTimer = setTimeout(() => {
     retryTimer = null;
-    if (status.value === 'login') {
+    if (status.value === "login") {
       void initialize();
     }
   }, 500);
 };
 
 const onVisibilityChange = (): void => {
-  if (document.visibilityState === 'visible') {
-    retryOnReturn();
-  }
+  if (document.visibilityState === "visible") retryOnReturn();
+  else void flushPersist();
 };
 
 onMounted(() => {
   void initialize();
-  window.addEventListener('focus', retryOnReturn);
-  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener("focus", retryOnReturn);
+  window.addEventListener("pagehide", flushPersist);
+  window.speechSynthesis?.getVoices();
+  document.addEventListener("visibilitychange", onVisibilityChange);
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener('focus', retryOnReturn);
-  document.removeEventListener('visibilitychange', onVisibilityChange);
+  window.removeEventListener("focus", retryOnReturn);
+  window.removeEventListener("pagehide", flushPersist);
+  window.speechSynthesis?.cancel();
+  document.removeEventListener("visibilitychange", onVisibilityChange);
   if (retryTimer) {
     clearTimeout(retryTimer);
   }
@@ -100,22 +188,24 @@ const notify = (message: string): void => {
   toast.value = message;
   setTimeout(() => {
     if (toast.value === message) {
-      toast.value = '';
+      toast.value = "";
     }
   }, 2600);
 };
 
 const goLogin = async (): Promise<void> => {
   if (hostApiVersion() < 6) {
-    notify('当前宿主版本不支持自动跳转，请手动打开 OTools 设置 → 账号页登录');
+    notify("当前宿主版本不支持自动跳转，请手动打开 OTools 设置 → 账号页登录");
     return;
   }
   try {
     await openLoginSettings();
     startLoginWatch();
-    notify('已打开设置 → 账号页，登录后回到这里会自动继续');
+    notify("已打开设置 → 账号页，登录后回到这里会自动继续");
   } catch (error) {
-    notify(`打开设置失败：${error instanceof Error ? error.message : String(error)}`);
+    notify(
+      `打开设置失败：${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 };
 
@@ -127,63 +217,66 @@ const retryInitialize = async (): Promise<void> => {
 const backToLocal = async (): Promise<void> => {
   stopLoginWatch();
   dismissLoginPrompt();
-  await setStorageMode('local');
-  notify('已切换到本机模式，无需登录');
+  await setStorageMode("local");
+  notify("已切换到本机模式，无需登录");
 };
 
-const openSheet = async (mode: 'reward' | 'deduct'): Promise<void> => {
-  if (view.value !== 'book') {
-    view.value = 'book';
+const openSheet = async (mode: "reward" | "deduct"): Promise<void> => {
+  if (view.value !== "book") {
+    view.value = "book";
     await nextTick();
   }
+  sheetTarget.value = currentTarget();
   rewardMode.value = mode;
   rewardOpen.value = true;
 };
 
-const openReward = (): Promise<void> => openSheet('reward');
-const openDeduct = (): Promise<void> => openSheet('deduct');
+const openReward = (): Promise<void> => openSheet("reward");
+const openDeduct = (): Promise<void> => openSheet("deduct");
 
-const stick = async (payload: { count: number; note: string }): Promise<void> => {
-  rewardOpen.value = false;
-  if (!previewStarSlots(payload.count).length) {
-    notify('这一页的 32 个凹槽已经贴满啦');
+const stick = (payload: RewardPayload): void => {
+  unlockAudio();
+  if (!rewardOpen.value || !sheetTarget.value) return;
+  const result = reward(sheetTarget.value, payload);
+  if (!result.ok) {
+    notify(result.error || "奖励失败");
     return;
   }
-  await bookRef.value?.stickStars(payload.count, payload.note);
-  playStick();
-  notify(`已贴上 ${payload.count} 颗星星`);
+  rewardOpen.value = false;
+  playStick(result.items.length);
+  bookRef.value?.animate(result.items, "reward");
+  notify(`已贴上 ${result.items.length} 颗星星`);
 };
-
-const deduct = async (payload: { count: number; note: string }): Promise<void> => {
-  rewardOpen.value = false;
-  const indexes = previewDeductSlots(payload.count);
-  if (!indexes.length) {
-    notify('当前页没有可扣除的星星');
+const deduct = (payload: RewardPayload): void => {
+  unlockAudio();
+  if (!rewardOpen.value || !sheetTarget.value) return;
+  const result = deductOperation(sheetTarget.value, payload);
+  if (!result.ok) {
+    notify(result.error || "扣除失败");
     return;
   }
-  commitDeduct(indexes, payload.note);
-  await nextTick();
-  bookRef.value?.flashRemoved(indexes);
+  rewardOpen.value = false;
   playDeduct();
-  notify(`已扣除 ${indexes.length} 颗星星`);
+  bookRef.value?.animate(result.items, "deduct");
+  notify(`已扣除 ${result.items.length} 颗星星`);
 };
-
 const confirmRedeem = async (): Promise<void> => {
+  unlockAudio();
   const wish = redeemWish.value;
-  if (!wish) {
+  if (!wish) return;
+  const result = redeem(wish.id, redeemChildId.value);
+  if (!result.ok) {
+    notify(result.error || "兑换失败");
     return;
   }
-  const indexes = redeem(wish.id);
-  redeemId.value = '';
-  if (!indexes.length) {
-    notify('当前页星星不够，先贴几颗吧');
-    return;
-  }
-  view.value = 'book';
-  await nextTick();
-  bookRef.value?.stampRedeemed(indexes);
+  redeemId.value = "";
   playRedeem();
-  notify(`「${wish.name}」已兑换，${indexes.length} 颗星盖上了已兑换章`);
+  view.value = "book";
+  await nextTick();
+  bookRef.value?.animate(result.items, "redeem");
+  notify(
+    `「${wish.name}」已兑换，使用 ${result.items.length} 颗贴纸（共 ${new Set(result.items.map((i) => i.pageId)).size} 页）`,
+  );
 };
 </script>
 
@@ -202,14 +295,67 @@ const confirmRedeem = async (): Promise<void> => {
       <p>当前选择了云端模式。也可以切回本机模式，无需登录即可使用。</p>
       <p v-if="lastError" class="err">{{ lastError }}</p>
       <div class="login-actions">
-        <button class="btn secondary" type="button" @click="backToLocal()">改用本机模式</button>
-        <button class="btn secondary" type="button" @click="retryInitialize()">重试</button>
+        <button class="btn secondary" type="button" @click="backToLocal()">
+          改用本机模式
+        </button>
+        <button class="btn secondary" type="button" @click="retryInitialize()">
+          重试
+        </button>
         <button class="btn" type="button" @click="goLogin()">去设置登录</button>
       </div>
     </div>
 
+    <div v-else-if="status === 'error'" class="center-state">
+      <h2>暂时无法打开存档</h2>
+      <p class="err">{{ lastError }}</p>
+      <button class="btn" @click="retryInitialize">重试打开</button>
+    </div>
     <template v-else>
+      <nav
+        :inert="rewardOpen || !!redeemWish"
+        class="app-nav"
+        aria-label="功能导航"
+      >
+        <button
+          v-for="item in navigation"
+          :key="item.id"
+          class="chip"
+          :class="{ active: view === item.id }"
+          @click="chooseView(item.id)"
+        >
+          {{ item.label }}</button
+        ><button
+          class="chip sound-toggle"
+          :aria-pressed="soundEnabled"
+          @click="setSoundEnabled(!soundEnabled)"
+        >
+          {{ soundEnabled ? "🔊 音效开" : "🔇 音效关" }}
+        </button>
+      </nav>
+      <div
+        class="save-bar"
+        :class="{ 'save-error': saveStatus.state === 'error' }"
+        role="status"
+      >
+        <span>{{
+          saveStatus.state === "saving"
+            ? "正在保存…"
+            : saveStatus.state === "error"
+              ? saveStatus.error
+              : "已保存"
+        }}</span
+        ><button
+          v-if="saveStatus.state === 'error'"
+          class="chip"
+          @click="retryPersist"
+        >
+          重试保存</button
+        ><button class="backup-button" @click="exportBackup">
+          导出完整备份
+        </button>
+      </div>
       <CoverPage
+        :inert="rewardOpen || !!redeemWish"
         v-if="view === 'cover'"
         @open="view = 'book'"
         @kids="view = 'kids'"
@@ -217,6 +363,7 @@ const confirmRedeem = async (): Promise<void> => {
         @reward="openReward"
       />
       <StarBook
+        :inert="rewardOpen || !!redeemWish"
         v-else-if="view === 'book'"
         ref="bookRef"
         @cover="view = 'cover'"
@@ -224,28 +371,45 @@ const confirmRedeem = async (): Promise<void> => {
         @deduct="openDeduct"
         @wishes="view = 'wishes'"
         @kids="view = 'kids'"
-        @full="notify('这一页的 32 个凹槽已经贴满啦')"
+        @history="openHistory"
       />
       <KidsSettings v-else-if="view === 'kids'" @back="view = 'book'" />
-      <WishList v-else @back="view = 'book'" @redeem="redeemId = $event" />
+      <WishList
+        :inert="rewardOpen || !!redeemWish"
+        v-else-if="view === 'wishes'"
+        @back="view = 'book'"
+        @redeem="openRedeem"
+      />
+      <RuleSettings v-else-if="view === 'rules'" @back="view = 'book'" />
+      <HistoryPage
+        v-else-if="view === 'history'"
+        :sticker-id="historySticker"
+        @back="view = 'book'"
+      />
+      <StatisticsPage v-else-if="view === 'statistics'" @back="view = 'book'" />
+      <CertificatePage
+        v-else-if="view === 'certificate'"
+        @back="view = 'book'"
+      />
 
       <RewardSheet
-        v-if="rewardOpen"
-        :child-name="activeChild.name"
-        :page-number="pageIndex + 1"
-        :remaining="activePage.slots.filter((slot) => slot.state === 'empty').length"
-        :available="availableStars"
+        v-if="rewardOpen && sheetChild && sheetPage"
+        :child-name="sheetChild.name"
+        :page-number="sheetPageNumber"
+        :remaining="
+          sheetPage.slots.filter((slot) => slot.state === 'empty').length
+        "
+        :available="pageBalance"
         :mode="rewardMode"
         @close="rewardOpen = false"
         @stick="stick"
         @deduct="deduct"
       />
       <RedeemSheet
-        v-if="redeemWish"
+        v-if="redeemWish && redeemChild"
         :wish="redeemWish"
-        :available="availableStars"
-        :child-name="activeChild.name"
-        :page-number="pageIndex + 1"
+        :available="redeemBalance"
+        :child-name="redeemChild.name"
         @close="redeemId = ''"
         @confirm="confirmRedeem"
       />
@@ -273,14 +437,15 @@ const confirmRedeem = async (): Promise<void> => {
 }
 .toast {
   position: absolute;
-  left: 50%; bottom: 82px;
+  left: 50%;
+  bottom: 82px;
   transform: translateX(-50%);
   z-index: 40;
-  background: rgba(107, 58, 74, .92);
+  background: rgba(107, 58, 74, 0.92);
   color: #fff;
   font-size: 12px;
   border-radius: var(--r-pill);
   padding: 9px 16px;
-  box-shadow: 0 6px 18px rgba(107, 58, 74, .25);
+  box-shadow: 0 6px 18px rgba(107, 58, 74, 0.25);
 }
 </style>

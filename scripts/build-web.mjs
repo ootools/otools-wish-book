@@ -14,6 +14,6 @@ const run = (command, args) => {
   }
 };
 
-run('npm', ['install']);
+run('npm', ['ci']);
 run('npm', ['run', 'build']);
 console.log('前端构建完成：dist/index.html 就绪');

@@ -1,71 +1,135 @@
-export type SlotState = 'empty' | 'star' | 'redeemed';
-
+export type StickerType = "yellow" | "purple" | "blue" | "green" | "rainbow";
+export type StickerCounts = Record<StickerType, number>;
+export type SlotState = "empty" | "star" | "redeemed";
 export interface StarSlot {
   state: SlotState;
+  type?: StickerType;
+  stickerId?: string;
+  sourceEventId?: string;
   note?: string;
   at?: number;
+  redeemedAt?: number;
+  redemptionEventId?: string;
 }
-
-/** 存折中的一页，每页固定 32 个星星凹槽。 */
 export interface BookPage {
   id: string;
   title: string;
   slots: StarSlot[];
 }
-
 export interface Child {
   id: string;
   name: string;
   birth: string;
   hobby: string;
   avatar: string;
-  /** 一个孩子 = 一份存折；一份存折包含多页。 */
   pages: BookPage[];
-  /** @deprecated 旧版「一个孩子一页」数据，读取时迁移到 pages[0]，不再写入。 */
   slots?: StarSlot[];
 }
-
 export interface Wish {
   id: string;
   name: string;
   icon: string;
   cost: number;
+  requirements: Partial<StickerCounts>;
   done: boolean;
   doneAt?: number;
 }
-
+export interface RewardRule {
+  id: string;
+  name: string;
+  type: StickerType;
+  count: number;
+  enabled: boolean;
+}
+export interface StickerItem {
+  state?: SlotState;
+  stickerId: string;
+  sourceEventId: string;
+  pageId: string;
+  pageTitle: string;
+  slotIndex: number;
+  type: StickerType;
+  note: string;
+  at: number | null;
+}
+export interface HistoryEvent {
+  id: string;
+  action:
+    | "reward"
+    | "deduct"
+    | "redeem"
+    | "import"
+    | "remove-page"
+    | "remove-child";
+  at: number | null;
+  childId: string;
+  childName: string;
+  note: string;
+  items: StickerItem[];
+  counts: StickerCounts;
+  invalidatedCounts?: StickerCounts;
+  rule?: RewardRule;
+  wish?: Wish;
+}
+export interface CertificateConfig {
+  template: string;
+  title: string;
+  start: string;
+  end: string;
+  type: StickerType | "all";
+  threshold: number;
+  praise: string;
+  issuer: string;
+  awardDate: string;
+}
 export interface BookState {
+  schemaVersion: 2;
   children: Child[];
   activeId: string;
-  /** 每个孩子当前翻到的页索引，切换孩子时各自保留。 */
   activePageByChild: Record<string, number>;
   wishes: Wish[];
+  rules: RewardRule[];
+  history: HistoryEvent[];
+  certificate?: CertificateConfig;
+  certificateTemplates?: Record<string, CertificateConfig>;
 }
-
+export interface OperationTarget {
+  childId: string;
+  pageId: string;
+}
+export interface RewardPayload {
+  type: StickerType;
+  count: number;
+  note: string;
+  ruleId?: string;
+}
+export interface OperationResult {
+  ok: boolean;
+  items: StickerItem[];
+  event?: HistoryEvent;
+  error?: string;
+}
 export interface PluginSession {
   sessionToken: string;
   expireIn: number;
 }
-
 export interface PluginProfile {
   openid: string;
   nickname?: string;
   avatar?: string;
   official?: boolean;
 }
-
 export const SLOT_COUNT = 32;
-/** 新建存折默认页数。 */
 export const DEFAULT_PAGE_COUNT = 3;
-
+export const makeId = (): string =>
+  globalThis.crypto?.randomUUID?.() ??
+  `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 export const emptySlots = (): StarSlot[] =>
-  Array.from({ length: SLOT_COUNT }, () => ({ state: 'empty' as const }));
-
-export const makePage = (index: number, slots: StarSlot[] = emptySlots()): BookPage => ({
-  id: `page-${index + 1}`,
+  Array.from({ length: SLOT_COUNT }, () => ({ state: "empty" }));
+export const makePage = (index: number, slots = emptySlots()): BookPage => ({
+  id: makeId(),
   title: `第 ${index + 1} 页`,
   slots,
 });
-
 export const makePages = (count = DEFAULT_PAGE_COUNT): BookPage[] =>
-  Array.from({ length: Math.max(1, count) }, (_, index) => makePage(index));
+  Array.from({ length: Math.max(1, count) }, (_, i) => makePage(i));

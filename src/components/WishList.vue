@@ -1,99 +1,169 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { addWish, availableStars, removeWish, state } from '../store';
-
+import { computed, ref } from "vue";
+import {
+  state,
+  bookBalance,
+  upsertWish,
+  removeWish,
+  activeChild,
+} from "../store";
+import { STICKERS, emptyCounts, totalCounts } from "../stickers";
+import type { Wish } from "../types";
+import StickerIcon from "./StickerIcon.vue";
+import ChildPicker from "./ChildPicker.vue";
 const emit = defineEmits<{
-  (e: 'back'): void;
-  (e: 'redeem', id: string): void;
+  (e: "back"): void;
+  (e: "redeem", id: string): void;
 }>();
-
-const adding = ref(false);
-const draft = ref({ name: '', icon: 'ic-gift', cost: '15' });
-const pending = computed(() => state.value.wishes.filter((wish) => !wish.done));
-const done = computed(() => state.value.wishes.filter((wish) => wish.done));
-const progress = (cost: number): number => Math.min(100, Math.round((availableStars.value / cost) * 100));
-
-const save = (): void => {
-  const cost = Number(draft.value.cost);
-  if (!draft.value.name.trim() || !Number.isFinite(cost) || cost < 1) {
-    return;
-  }
-  addWish(draft.value.name, draft.value.icon, cost);
-  draft.value = { name: '', icon: 'ic-gift', cost: '15' };
-  adding.value = false;
-};
+const editing = ref(false),
+  editingId = ref(""),
+  name = ref(""),
+  icon = ref("ic-gift"),
+  requirements = ref({ ...emptyCounts(), yellow: 10 }),
+  deleting = ref("");
+const valid = computed(
+  () =>
+    !!name.value.trim() &&
+    totalCounts(requirements.value) > 0 &&
+    Object.values(requirements.value).every(
+      (n) => Number.isSafeInteger(n) && n >= 0,
+    ),
+);
+function edit(w?: Wish) {
+  editing.value = true;
+  editingId.value = w?.id || "";
+  name.value = w?.name || "";
+  icon.value = w?.icon || "ic-gift";
+  requirements.value = {
+    ...emptyCounts(),
+    ...(w?.requirements || { yellow: 10 }),
+  };
+}
+function save() {
+  if (
+    valid.value &&
+    upsertWish({
+      id: editingId.value || undefined,
+      name: name.value,
+      icon: icon.value,
+      requirements: requirements.value,
+    })
+  )
+    editing.value = false;
+}
+const ready = (w: Wish) =>
+  !w.done &&
+  STICKERS.every(
+    (s) => bookBalance.value[s.type] >= (w.requirements[s.type] || 0),
+  );
 </script>
-
 <template>
   <div class="page">
     <div class="page-head">
       <div>
-        <h2>心愿礼物</h2>
-        <div class="sub">独立清单 · 所有孩子的每份存折共用</div>
+        <h2>心愿清单</h2>
+        <div class="sub">
+          使用 {{ activeChild.name }} 整本存折的可用贴纸兑换
+        </div>
       </div>
-      <span class="page-badge">当前页可用 {{ availableStars }} ★</span>
+      <ChildPicker /><button class="btn small" @click="edit()">
+        ＋ 新增心愿
+      </button>
     </div>
-
-    <div class="wish-banner">
-      此清单不与任何孩子或页面绑定：翻页、切换孩子，礼物与进度始终不变。兑换时从<b>当前孩子存折的当前页</b>扣除星星。
-    </div>
-
-    <div class="wish-grid">
-      <div v-for="wish in pending" :key="wish.id" class="wish-card">
-        <div class="wish-icon"><svg><use :href="`#${wish.icon}`" /></svg></div>
+    <div class="scroll-content wish-grid">
+      <article v-for="w in state.wishes" :key="w.id" class="wish-card">
+        <div class="wish-icon">
+          <svg><use :href="`#${w.icon}`" /></svg>
+        </div>
         <div class="wish-body">
-          <h4>{{ wish.name }}</h4>
-          <div class="progress"><i :style="{ width: `${progress(wish.cost)}%` }" /></div>
-          <div class="wish-foot">
-            <span>还差 {{ Math.max(0, wish.cost - availableStars) }} 颗 / {{ progress(wish.cost) }}%</span>
+          <h4>
+            {{ w.name }} <span v-if="w.done" class="done-seal">已兑换</span>
+          </h4>
+          <div class="requirements">
+            <div
+              v-for="s in STICKERS.filter(
+                (s) => (w.requirements[s.type] || 0) > 0,
+              )"
+              :key="s.type"
+            >
+              <StickerIcon :type="s.type" /><span
+                >{{ s.label }} {{ w.requirements[s.type] }} 颗</span
+              ><small
+                v-if="!w.done"
+                :class="{
+                  'error-text':
+                    bookBalance[s.type] < (w.requirements[s.type] || 0),
+                }"
+                >{{
+                  bookBalance[s.type] >= (w.requirements[s.type] || 0)
+                    ? "已满足"
+                    : `还差 ${(w.requirements[s.type] || 0) - bookBalance[s.type]} 颗`
+                }}</small
+              >
+            </div>
+          </div>
+          <div class="row-actions">
             <button
-              class="btn small gold"
-              type="button"
-              :disabled="availableStars < wish.cost"
-              @click="emit('redeem', wish.id)"
-            >立即兑换</button>
+              v-if="!w.done"
+              class="btn small"
+              :disabled="!ready(w)"
+              @click="emit('redeem', w.id)"
+            >
+              兑换心愿</button
+            ><button v-if="!w.done" class="chip" @click="edit(w)">编辑</button
+            ><button
+              class="chip"
+              @click="
+                deleting === w.id
+                  ? (removeWish(w.id), (deleting = ''))
+                  : (deleting = w.id)
+              "
+            >
+              {{ deleting === w.id ? "确认删除" : "删除" }}</button
+            ><button
+              v-if="deleting === w.id"
+              class="chip"
+              @click="deleting = ''"
+            >
+              取消
+            </button>
           </div>
         </div>
-        <button class="icon-btn" type="button" title="移除" @click="removeWish(wish.id)">
-          <svg><use href="#ic-trash" /></svg>
-        </button>
-      </div>
+      </article>
+      <p v-if="!state.wishes.length" class="hint">写下第一个心愿吧。</p>
     </div>
-
-    <div v-if="done.length" class="wish-banner" style="margin-top: 14px;">
-      <b>已完成</b>
-      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
-        <span v-for="wish in done" :key="wish.id" class="done-seal">{{ wish.name }} · 已兑换</span>
-      </div>
+    <div class="bottom-bar">
+      <button class="btn secondary" @click="emit('back')">返回存折</button>
     </div>
-
-    <div v-if="adding" class="sheet" style="margin: 16px auto;">
-      <h3>添加心愿礼物</h3>
-      <div class="field">
-        <label>礼物名称</label>
-        <input v-model="draft.name" maxlength="20" placeholder="例如：亲子野餐" />
-      </div>
-      <div class="field">
-        <label>需要星星</label>
-        <input v-model="draft.cost" type="number" min="1" max="999" />
-      </div>
-      <div class="field">
-        <label>图标</label>
-        <div class="chips">
-          <button v-for="icon in ['ic-gift', 'ic-carousel', 'ic-picnic']" :key="icon" class="chip" :class="{ active: draft.icon === icon }" type="button" @click="draft.icon = icon">
-            {{ icon === 'ic-gift' ? '礼物' : icon === 'ic-carousel' ? '旋转木马' : '野餐' }}
+    <div v-if="editing" class="sheet-mask" @click.self="editing = false">
+      <section class="sheet" role="dialog" aria-label="编辑心愿">
+        <h3>{{ editingId ? "编辑心愿" : "新增心愿" }}</h3>
+        <div class="field">
+          <label for="wish-name">心愿名称</label
+          ><input id="wish-name" v-model="name" maxlength="40" />
+        </div>
+        <div class="field">
+          <label>兑换组合（0 表示不需要）</label>
+          <div v-for="s in STICKERS" :key="s.type" class="requirement-input">
+            <StickerIcon :type="s.type" /><label :for="`need-${s.type}`">{{
+              s.label
+            }}</label
+            ><input
+              :id="`need-${s.type}`"
+              v-model.number="requirements[s.type]"
+              type="number"
+              min="0"
+              max="99999"
+            />
+          </div>
+        </div>
+        <div class="sheet-actions">
+          <button class="btn secondary" @click="editing = false">取消</button
+          ><button class="btn" :disabled="!valid" @click="save">
+            保存心愿
           </button>
         </div>
-      </div>
-      <div class="sheet-actions">
-        <button class="btn secondary" type="button" @click="adding = false">取消</button>
-        <button class="btn" type="button" :disabled="!draft.name.trim()" @click="save">添加</button>
-      </div>
-    </div>
-    <button v-else class="btn" style="margin-top: 14px;" type="button" @click="adding = true">＋ 添加心愿礼物</button>
-
-    <div class="bottom-bar">
-      <button class="btn" type="button" @click="emit('back')">返回存折</button>
+      </section>
     </div>
   </div>
 </template>

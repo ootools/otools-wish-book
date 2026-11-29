@@ -94,6 +94,9 @@ jobs:
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
         run: node scripts/build-web.mjs
+      - name: 业务与界面回归测试
+        if: steps.mode.outputs.mode == 'web'
+        run: npm test
       - name: 打包正式插件并生成摘要
         env:
           VERSION: ${{ steps.meta.outputs.version }}
