@@ -10,6 +10,9 @@ import {
   loadLocal,
   requestUserToken,
   saveLocal,
+  unifiedData,
+  unifiedImages,
+  attachmentUrl,
   type LoginRequiredError,
 } from "./host";
 import {
@@ -47,6 +50,9 @@ import {
   type SaveStatus,
 } from "./persistence.ts";
 import { downloadText } from "./export";
+import { createBookStorage } from "./book-storage";
+import { BookConflict } from "./ledger";
+import { createDraftJournal } from "./draft-journal";
 export type StorageMode = "local" | "cloud";
 export const storageMode = ref<StorageMode>("local");
 export const state = ref<BookState>(defaultState());
@@ -56,6 +62,8 @@ export const loginPrompt = ref<{ message: string; detail: string } | null>(
   null,
 );
 export const saveStatus = ref<SaveStatus>({ state: "saved" });
+export const hasBookConflict = ref(false);
+export const hasUnmergedBranches = ref(false);
 const MODE_KEY = "wish-book:mode",
   LOCAL_KEY = "wish-book:local";
 let accessToken = "",
@@ -154,11 +162,71 @@ function journal(key: string): BookState | null {
     return null;
   }
 }
+const bookStorage = createBookStorage({
+  data: unifiedData,
+  images: unifiedImages,
+  async legacy() {
+    // This is a read-only import. Unlike the old journal reader, corrupt JSON
+    // is not treated as an empty book or silently replaced by a stale cache.
+    const raw = localStorage.getItem(`${LOCAL_KEY}:journal`);
+    if (raw !== null) {
+      try {
+        const value: unknown = JSON.parse(raw);
+        if (value && typeof value === "object") return value;
+      } catch {
+        /* report without printing the contents */
+      }
+      throw new Error("旧本机恢复日志损坏，原数据保留，未执行迁移");
+    }
+    const pending = await loadLocal<Pending<BookState>>(`${LOCAL_KEY}:pending`);
+    if (pending?.pending) {
+      if (!pending.snapshot)
+        throw new Error("旧本机待保存记录无效，原数据保留");
+      return pending.snapshot;
+    }
+    return loadLocal<unknown>(LOCAL_KEY);
+  },
+  journal: createDraftJournal(() => localStorage, makeId()),
+});
+const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : "宿主未能保存存折，请重试";
+function localFailure(error: unknown): void {
+  if (error instanceof BookConflict) hasBookConflict.value = true;
+  saveStatus.value = {
+    state: "error",
+    key: LOCAL_KEY,
+    error: errorMessage(error),
+  };
+}
+let localSaving: Promise<void> | null = null;
+function saveStaged(): Promise<void> {
+  if (!localSaving) {
+    saveStatus.value = { state: "saving", key: LOCAL_KEY };
+    localSaving = bookStorage
+      .save()
+      .then(() => {
+        saveStatus.value = { state: "saved", key: LOCAL_KEY };
+      }, localFailure)
+      .finally(() => {
+        localSaving = null;
+      });
+  }
+  return localSaving;
+}
 export function persist(): Promise<void> {
   const value = snapshot(),
     key = currentKey(),
     mode = storageMode.value,
     token = accessToken;
+  if (mode === "local") {
+    try {
+      bookStorage.stage(value);
+    } catch (error) {
+      localFailure(error);
+      return Promise.resolve();
+    }
+    return saveStaged();
+  }
   const raw = JSON.stringify(value);
   // Synchronous recovery journal covers WebView shutdown before the host bridge resolves.
   try {
@@ -176,13 +244,64 @@ export function persist(): Promise<void> {
       }
   });
 }
-export const flushPersist = (): Promise<void> => persistence.flush();
-export const retryPersist = (): Promise<void> => persist();
-export const exportBackup = (): void =>
+export const flushPersist = async (): Promise<void> => {
+  await Promise.all([persistence.flush(), localSaving]);
+};
+export const retryPersist = (): Promise<void> =>
+  hasBookConflict.value ? Promise.resolve() : persist();
+export function exportPendingChanges(): void {
   downloadText(
-    `心愿存折备份-${new Date().toISOString().slice(0, 10)}.json`,
-    JSON.stringify(state.value, null, 2),
+    "心愿存折-未保存修改.json",
+    JSON.stringify(
+      {
+        ...bookStorage.recoveryData(),
+        ...(status.value === "ready" ? { preview: snapshot() } : {}),
+      },
+      null,
+      2,
+    ),
   );
+}
+export async function reopenAfterConflict(): Promise<void> {
+  if (
+    !hasBookConflict.value ||
+    !window.confirm(
+      "放弃本机尚未保存的修改，重新加载数据库中的存折？建议先导出未保存修改。",
+    )
+  )
+    return;
+  await flushPersist();
+  bookStorage.discard();
+  await initialize();
+}
+export async function exportBackup(): Promise<void> {
+  const backup = snapshot();
+  try {
+    for (const child of backup.children) {
+      if (child.avatarPhoto?.kind !== "attachment") continue;
+      const response = await fetch(await attachmentUrl(child.avatarPhoto.id), {
+        signal: AbortSignal.timeout(8000),
+        credentials: "omit",
+      });
+      if (!response.ok) throw new Error("头像读取失败");
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (!bytes.length || bytes.length > 96 * 1024)
+        throw new Error("头像大小异常");
+      const dataUrl = `data:image/jpeg;base64,${btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""))}`;
+      const photo = normalizeAvatar({ kind: "local", dataUrl });
+      if (!photo) throw new Error("头像格式异常");
+      child.avatarPhoto = photo;
+    }
+    downloadText(
+      `心愿存折备份-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify(backup, null, 2),
+    );
+  } catch (error) {
+    localFailure(
+      new Error(`备份未导出：${errorMessage(error)}。请同步完整后重试。`),
+    );
+  }
+}
 async function migrate(value: unknown, key: string): Promise<BookState> {
   const normalized = normalizeState(value);
   if (
@@ -204,12 +323,23 @@ async function runInitialize(): Promise<void> {
   await flushPersist();
   lastError.value = "";
   loginPrompt.value = null;
+  hasBookConflict.value = false;
+  hasUnmergedBranches.value = false;
   try {
     storageMode.value =
       (await loadLocal<{ mode: string }>(MODE_KEY))?.mode === "cloud"
         ? "cloud"
         : "local";
-    if (storageMode.value === "cloud") {
+    if (storageMode.value === "local") {
+      accessToken = "";
+      account = "";
+      state.value = await bookStorage.open();
+      hasUnmergedBranches.value = bookStorage.branches().length > 0;
+      saveStatus.value = { state: "saved" };
+      status.value = "ready";
+      return;
+    }
+    {
       try {
         const auth = await requestUserToken();
         accessToken = auth.token;
@@ -228,12 +358,6 @@ async function runInitialize(): Promise<void> {
       state.value = await migrate(recovered, key);
       status.value = "ready";
       await persist();
-      return;
-    }
-    if (storageMode.value === "local") {
-      state.value = cached ? await migrate(cached, key) : defaultState();
-      status.value = "ready";
-      if (!cached) await persist();
       return;
     }
     let remoteLoaded = false;
@@ -287,7 +411,8 @@ async function runInitialize(): Promise<void> {
       else throw e;
     }
   } catch (e) {
-    lastError.value = e instanceof Error ? e.message : String(e);
+    lastError.value = errorMessage(e);
+    hasBookConflict.value = e instanceof BookConflict;
     status.value = "error";
   }
 }
@@ -321,7 +446,8 @@ export function setStorageMode(next: StorageMode): Promise<void> {
   });
   return switching;
 }
-const editable = (): boolean => status.value === "ready" && !switching;
+const editable = (): boolean =>
+  status.value === "ready" && !switching && !hasBookConflict.value;
 export function setActiveChild(id: string): void {
   if (!editable()) return;
   if (state.value.children.some((c) => c.id === id)) {
@@ -467,7 +593,7 @@ export async function saveChildProfile(
     if (!valid) throw new Error("头像格式无效，请重新选择图片");
     photo =
       storageMode.value === "local"
-        ? valid
+        ? { kind: "attachment", id: await bookStorage.avatar(image) }
         : {
             kind: "cloud",
             url: await withAvatarToken(
@@ -478,6 +604,8 @@ export async function saveChildProfile(
   } else photo = image;
   check();
   await writeChildProfile(input, photo);
+  if (storageMode.value === "local" && saveStatus.value.state === "error")
+    throw new Error(saveStatus.value.error);
 }
 export function removeChild(id: string): void {
   if (!editable()) return;

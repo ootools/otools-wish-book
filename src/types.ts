@@ -26,7 +26,8 @@ export interface BookPage {
 }
 export type AvatarPhoto =
   | { kind: "local"; dataUrl: string }
-  | { kind: "cloud"; url: string };
+  | { kind: "cloud"; url: string }
+  | { kind: "attachment"; id: string };
 export interface Child {
   id: string;
   name: string;

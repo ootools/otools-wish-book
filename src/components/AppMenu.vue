@@ -10,7 +10,7 @@ import {
 } from "vue";
 import { navigation, navigationKey, type View } from "../navigation";
 import { soundEnabled, setSoundEnabled, unlockAudio } from "../audio";
-import { exportBackup } from "../store";
+import { exportBackup, initialize, storageMode } from "../store";
 const context = inject(navigationKey)!;
 const root = ref<HTMLElement | null>(null),
   trigger = ref<HTMLButtonElement | null>(null),
@@ -71,8 +71,12 @@ function sound() {
   if (soundEnabled.value) unlockAudio();
   close(true);
 }
+function reload() {
+  close(true);
+  void initialize();
+}
 function backup() {
-  exportBackup();
+  void exportBackup();
   close(true);
 }
 function keydown(event: KeyboardEvent) {
@@ -167,6 +171,15 @@ onBeforeUnmount(() => {
           {{ item.label }}
         </button>
         <div class="menu-separator" role="separator" />
+        <button
+          v-if="storageMode === 'local'"
+          type="button"
+          role="menuitem"
+          tabindex="-1"
+          @click="reload"
+        >
+          重新读取本机存档
+        </button>
         <button type="button" role="menuitem" tabindex="-1" @click="backup">
           导出备份
         </button>

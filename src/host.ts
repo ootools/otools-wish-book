@@ -1,3 +1,9 @@
+import {
+  avatarAttachmentId,
+  type DataBridge,
+  type ImageBridge,
+} from "./book-storage.ts";
+
 /**
  * OTools 宿主能力适配层。
  *
@@ -26,6 +32,8 @@ export interface UploadFileResult {
 
 interface OToolsHostApi {
   apiVersion?: number;
+  data?: DataBridge;
+  attachments?: ImageBridge;
   fetchUserServerTemporaryToken?(): Promise<UserServerToken>;
   getAuthCode?(): Promise<string>;
   openLoginSettings?(): Promise<void>;
@@ -119,4 +127,40 @@ export async function saveLocal<T>(key: string, value: T): Promise<void> {
   } else {
     localStorage.setItem(key, JSON.stringify(value));
   }
+}
+
+export function unifiedData(): DataBridge {
+  const api = getHost()?.data;
+  if (!api?.list || !api.get || !api.put)
+    throw new Error("当前宿主不支持统一存档，请升级 OTools；原本机存档未修改");
+  return api;
+}
+
+export function unifiedImages(): ImageBridge {
+  const api = getHost()?.attachments;
+  if (!api?.importImage || !api.getUrl)
+    throw new Error("当前宿主不支持统一图片附件，请升级 OTools");
+  return api;
+}
+
+export async function attachmentUrl(recordId: string): Promise<string> {
+  const id = await avatarAttachmentId(unifiedData(), recordId);
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))
+    throw new Error("头像附件编号无效");
+  const url = new URL(await unifiedImages().getUrl(id));
+  if (
+    !(
+      (url.protocol === "otools-attachment:" && url.hostname === "localhost") ||
+      (url.protocol === "http:" &&
+        url.hostname === "otools-attachment.localhost")
+    ) ||
+    url.username ||
+    url.password ||
+    url.port ||
+    url.search ||
+    url.hash ||
+    url.pathname !== `/${id}`
+  )
+    throw new Error("头像附件地址无效");
+  return url.href;
 }

@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { status, storageMode } from "../store";
 import { isAvatarDataUrl, normalizeAvatar } from "../avatars";
+import { attachmentUrl } from "../host";
 import type { AvatarPhoto } from "../types";
 
 const props = defineProps<{
@@ -15,7 +16,22 @@ const fallback = computed(() =>
 );
 watch(
   [() => props.photo, () => props.preview, status, storageMode],
-  ([photo, preview, saveStatus, mode]) => {
+  ([photo, preview, saveStatus, mode], _old, onCleanup) => {
+    if (!preview && photo?.kind === "attachment") {
+      source.value = "";
+      if (saveStatus !== "ready" || mode !== "local") return;
+      let active = true;
+      onCleanup(() => {
+        active = false;
+      });
+      void attachmentUrl(photo.id).then(
+        (url) => {
+          if (active) source.value = url;
+        },
+        () => {},
+      );
+      return;
+    }
     const image = normalizeAvatar(photo);
     source.value =
       preview && isAvatarDataUrl(preview)
@@ -24,7 +40,9 @@ watch(
           ? ""
           : image.kind === "local"
             ? image.dataUrl
-            : image.url;
+            : image.kind === "cloud"
+              ? image.url
+              : "";
   },
   { immediate: true },
 );
@@ -36,6 +54,9 @@ watch(
       v-if="source"
       :key="source"
       :src="source"
+      :crossorigin="
+        photo?.kind === 'attachment' && !preview ? 'anonymous' : undefined
+      "
       alt=""
       draggable="false"
       referrerpolicy="no-referrer"

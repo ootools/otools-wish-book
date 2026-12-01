@@ -34,5 +34,9 @@
   "panelWidth": 800,
   "panelHeight": 600,
   "permissions": [],
+  "pluginData": {
+    "provides": ["wishbook.record.v1", "wishbook.local.v1"],
+    "localOnly": ["wishbook.local.v1"]
+  },
   "openSourceUrl": "https://github.com/ootools/otools-wish-book"
 }

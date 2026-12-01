@@ -30,6 +30,11 @@ for (const key of [
 const audioProbe = createAudioProbe();
 win.AudioContext = audioProbe.AudioContext;
 const disk = new Map();
+const dataRows = new Map(),
+  dataWrites = [];
+const attachmentId = "12345678-abcd-1234-abcd-1234567890ab";
+const attachmentUrl = `otools-attachment://localhost/${attachmentId}`;
+const rowKey = ({ type, id }) => `${type}:${id}`;
 let cloud = null,
   offline = false,
   hostFailure = false,
@@ -44,6 +49,55 @@ let cloud = null,
   changeAccountOnUnauthorized = false;
 win.otools = {
   apiVersion: 12,
+  data: {
+    async list({ type }) {
+      return {
+        items: [...dataRows.values()]
+          .filter((r) => r.type === type)
+          .map((r) => structuredClone(r)),
+        next: null,
+      };
+    },
+    async get(request) {
+      return structuredClone(dataRows.get(rowKey(request)) ?? null);
+    },
+    async put(request) {
+      if (hostFailure) throw Error("disk full");
+      const key = rowKey(request),
+        old = dataRows.get(key);
+      if ((old?.revision ?? 0) !== request.expectedRevision)
+        throw { code: "conflict" };
+      const row = {
+        type: request.type,
+        id: request.id,
+        revision: request.expectedRevision + 1,
+        deleted: false,
+        data: structuredClone(request.data),
+      };
+      dataRows.set(key, row);
+      dataWrites.push(structuredClone(request));
+      return structuredClone(row);
+    },
+  },
+  attachments: {
+    async importImage(request) {
+      assert.ok(
+        dataRows.get(rowKey({ type: request.type, id: request.recordId })),
+      );
+      assert.equal(request.dataBase64, "/9j/2Q==");
+      return {
+        id: attachmentId,
+        mimeType: "image/jpeg",
+        name: "avatar.jpg",
+        size: 4,
+        sha256: "f".repeat(64),
+      };
+    },
+    async getUrl(id) {
+      assert.equal(id, attachmentId);
+      return attachmentUrl;
+    },
+  },
   async uploadFile({ accessKey, name, mimeType, dataBase64, ...unexpected }) {
     assert.deepEqual(unexpected, {});
     assert.equal(name, "avatar.jpg");
@@ -131,6 +185,7 @@ const { store, defaultState, nextTick, createApp, App } = mod;
 const tick = async () => {
   await nextTick();
   await store.flushPersist();
+  await new Promise((resolve) => setImmediate(resolve));
   await nextTick();
 };
 const buttons = () => [...document.querySelectorAll("button")];
@@ -156,6 +211,22 @@ async function openMenu() {
 }
 async function navigate(label) {
   await click(label, await openMenu());
+}
+// Reset tests by swapping isolated broker fixtures, not by overwriting the
+// ledger with a mutable snapshot (which production correctly refuses).
+async function freshLocalFixture() {
+  await tick();
+  const previous = [...dataRows.entries()];
+  dataRows.clear();
+  await store.initialize();
+  await tick();
+  return async () => {
+    await tick();
+    dataRows.clear();
+    for (const [key, row] of previous) dataRows.set(key, row);
+    await store.initialize();
+    await tick();
+  };
 }
 async function input(selector, value) {
   const el = document.querySelector(selector);
@@ -621,9 +692,8 @@ test("failed legacy migration cannot reopen an older cache for editing", async (
 });
 test("custom batch reward previews new pages and receipt navigation never rewards twice", async () => {
   await store.setStorageMode("local");
-  const previous = JSON.parse(JSON.stringify(store.state.value));
+  const restore = await freshLocalFixture();
   try {
-    store.state.value = defaultState();
     await store.persist();
     await tick();
     await navigate("存折");
@@ -662,15 +732,12 @@ test("custom batch reward previews new pages and receipt navigation never reward
     await click("取消", document.querySelector("[role=dialog]"));
     assert.equal(store.activeChild.value.pages.length, 4);
   } finally {
-    store.state.value = previous;
-    await store.persist();
-    await tick();
+    await restore();
   }
 });
 test("custom batch deduction previews pages, preserves empty pages and blocks insufficient balance", async () => {
-  const previous = JSON.parse(JSON.stringify(store.state.value));
+  const restore = await freshLocalFixture();
   try {
-    store.state.value = defaultState();
     store.reward(store.currentTarget(), {
       count: 100,
       type: "blue",
@@ -713,15 +780,12 @@ test("custom batch deduction previews pages, preserves empty pages and blocks in
     await tick();
     assert.equal(document.querySelector('[aria-label="本次星星操作"]'), null);
   } finally {
-    store.state.value = previous;
-    await store.persist();
-    await tick();
+    await restore();
   }
 });
 test("full starting pages jump to the first affected page and obsolete receipts disappear", async () => {
-  const previous = JSON.parse(JSON.stringify(store.state.value));
+  const restore = await freshLocalFixture();
   try {
-    store.state.value = defaultState();
     store.reward(store.currentTarget(), {
       count: 32,
       type: "yellow",
@@ -772,15 +836,12 @@ test("full starting pages jump to the first affected page and obsolete receipts 
     await tick();
     assert.equal(document.querySelector('[aria-label="本次星星操作"]'), null);
   } finally {
-    store.state.value = previous;
-    await store.persist();
-    await tick();
+    await restore();
   }
 });
 test("red, orange, colorful and diamond stars are available throughout rewards, wishes, rules, history, charts and awards", async () => {
-  const previous = JSON.parse(JSON.stringify(store.state.value));
+  const restore = await freshLocalFixture();
   try {
-    store.state.value = defaultState();
     await store.persist();
     await tick();
     await navigate("存折");
@@ -887,9 +948,7 @@ test("red, orange, colorful and diamond stars are available throughout rewards, 
     assert.equal(store.bookBalance.value.rainbow, 1);
     assert.equal(store.bookBalance.value.colorful, 1);
   } finally {
-    store.state.value = previous;
-    await store.persist();
-    await tick();
+    await restore();
   }
 });
 for (const oldVersion of [2, 3]) {
@@ -1032,7 +1091,7 @@ test("child editor previews a captured photo, never starts a microphone, and rel
 });
 test("child editor previews a selected file and saves only after confirmation", async (t) => {
   await store.setStorageMode("local");
-  const prior = JSON.parse(JSON.stringify(store.state.value));
+  const restore = await freshLocalFixture();
   const priorImage = globalThis.Image;
   let decoded = 0;
   globalThis.Image = class {
@@ -1084,19 +1143,28 @@ test("child editor previews a selected file and saves only after confirmation", 
     );
     assert.equal(store.activeChild.value.avatarPhoto, undefined);
     await click("保存");
+    for (
+      let i = 0;
+      i < 100 && !document.querySelector(".kid-avatar img");
+      i++
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await tick();
+    }
     assert.deepEqual(store.activeChild.value.avatarPhoto, {
-      kind: "local",
-      dataUrl: avatarJpeg,
+      kind: "attachment",
+      id: [...dataRows.values()].find(
+        (r) => r.data.attachment?.id === attachmentId,
+      ).id,
     });
     assert.equal(
       document.querySelector(".kid-avatar img")?.getAttribute("src"),
-      avatarJpeg,
+      attachmentUrl,
     );
   } finally {
     if (priorImage) globalThis.Image = priorImage;
     else delete globalThis.Image;
-    store.state.value = prior;
-    await store.persist();
+    await restore();
     await navigate("存折");
   }
 });
@@ -1108,14 +1176,16 @@ test("local child photo stays offline, survives reload and can be replaced by a 
   await store.saveChildProfile({ id: child.id, name: child.name }, avatarJpeg);
   await tick();
   assert.deepEqual(store.activeChild.value.avatarPhoto, {
-    kind: "local",
-    dataUrl: avatarJpeg,
+    kind: "attachment",
+    id: [...dataRows.values()].find(
+      (r) => r.data.attachment?.id === attachmentId,
+    ).id,
   });
   await store.initialize();
   await navigate("存折");
   assert.equal(
     document.querySelector(".page-head .avatar img")?.getAttribute("src"),
-    avatarJpeg,
+    attachmentUrl,
   );
   assert.equal(authCalls, authBefore);
   assert.deepEqual(avatarUploadAttempts, []);
@@ -1193,4 +1263,83 @@ test.after(async () => {
   app.unmount();
   await win.happyDOM.abort();
   await rm(temp, { recursive: true, force: true });
+});
+
+test("local rule edits go to one unified record with no legacy data or cloud write", async () => {
+  await store.setStorageMode("local");
+  const old = store.state.value.rules[0];
+  const start = dataWrites.length;
+  assert.equal(store.upsertRule({ ...old, count: old.count + 1 }), true);
+  await tick();
+  assert.deepEqual(
+    dataWrites
+      .slice(start)
+      .filter((r) => r.id !== "legacy-import-v1")
+      .map((r) => [r.type, r.data.kind]),
+    [["wishbook.record.v1", "rule"]],
+  );
+  assert.equal(disk.has("wish-book:local"), false);
+});
+
+test("failed local redemption does not announce a completed redemption", async () => {
+  await store.setStorageMode("local");
+  const restore = await freshLocalFixture();
+  try {
+    store.reward(store.currentTarget(), {
+      type: "yellow",
+      count: 30,
+      note: "可兑换",
+    });
+    await tick();
+    await navigate("心愿");
+    const wish = store.state.value.wishes[0];
+    const card = [...document.querySelectorAll(".wish")].find((e) =>
+      e.textContent.includes(wish.name),
+    );
+    await click("兑换心愿", card || document);
+    hostFailure = true;
+    await click("确认兑换");
+    assert.equal(store.saveStatus.value.state, "error");
+    assert.doesNotMatch(document.body.textContent, /已兑换，使用/);
+  } finally {
+    hostFailure = false;
+    await store.initialize();
+    await restore();
+  }
+});
+
+test("local mode can reload unified records from the menu after a host sync", async () => {
+  await store.setStorageMode("local");
+  const restore = await freshLocalFixture();
+  try {
+    const rule = store.state.value.rules[0];
+    const id = `base:rule:i-${rule.id}`;
+    dataRows.set(`wishbook.record.v1:${id}`, {
+      type: "wishbook.record.v1",
+      id,
+      revision: 1,
+      deleted: false,
+      data: {
+        v: 1,
+        epoch: "base",
+        kind: "rule",
+        value: { ...rule, count: 8 },
+        order: 0,
+      },
+    });
+    const marker = "legacy-import-v1";
+    dataRows.set(`wishbook.record.v1:${marker}`, {
+      type: "wishbook.record.v1",
+      id: marker,
+      revision: 1,
+      deleted: false,
+      data: { v: 1, epoch: "base", kind: "import", count: 0 },
+    });
+    const before = dataWrites.length;
+    await click("重新读取本机存档", await openMenu());
+    assert.equal(store.state.value.rules[0].count, 8);
+    assert.equal(dataWrites.length, before);
+  } finally {
+    await restore();
+  }
 });

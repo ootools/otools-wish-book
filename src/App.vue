@@ -33,6 +33,7 @@ import {
   deduct as deductOperation,
   redeem,
   setStorageMode,
+  storageMode,
   state,
   status,
   lastError,
@@ -41,6 +42,10 @@ import {
   saveStatus,
   retryPersist,
   flushPersist,
+  exportPendingChanges,
+  hasBookConflict,
+  hasUnmergedBranches,
+  reopenAfterConflict,
 } from "./store";
 
 import { navigationKey, type View } from "./navigation";
@@ -208,30 +213,44 @@ function showOperation(result: OperationResult, target: OperationTarget): void {
       bookRef.value?.showOperation(result.event!);
   });
 }
-const stick = (payload: RewardPayload): void => {
+async function finishLocalOperation(): Promise<boolean> {
+  if (storageMode.value === "cloud") return true;
+  await flushPersist();
+  if (status.value !== "ready" || storageMode.value !== "local") return false;
+  if (saveStatus.value.state === "error") {
+    notify("操作尚未保存，请处理保存提示");
+    return false;
+  }
+  return true;
+}
+const stick = async (payload: RewardPayload): Promise<void> => {
   unlockAudio();
-  if (!rewardOpen.value || !sheetTarget.value) return;
-  const result = reward(sheetTarget.value, payload);
+  const target = sheetTarget.value;
+  if (!rewardOpen.value || !target) return;
+  const result = reward(target, payload);
   if (!result.ok) {
     notify(result.error || "奖励失败");
     return;
   }
   rewardOpen.value = false;
+  if (storageMode.value === "local" && !(await finishLocalOperation())) return;
   playStick(result.items.length);
-  showOperation(result, sheetTarget.value);
+  showOperation(result, target);
   toast.value = "";
 };
-const deduct = (payload: RewardPayload): void => {
+const deduct = async (payload: RewardPayload): Promise<void> => {
   unlockAudio();
-  if (!rewardOpen.value || !sheetTarget.value) return;
-  const result = deductOperation(sheetTarget.value, payload);
+  const target = sheetTarget.value;
+  if (!rewardOpen.value || !target) return;
+  const result = deductOperation(target, payload);
   if (!result.ok) {
     notify(result.error || "扣除失败");
     return;
   }
   rewardOpen.value = false;
+  if (storageMode.value === "local" && !(await finishLocalOperation())) return;
   playDeduct();
-  showOperation(result, sheetTarget.value);
+  showOperation(result, target);
   toast.value = "";
 };
 const confirmRedeem = async (): Promise<void> => {
@@ -244,6 +263,7 @@ const confirmRedeem = async (): Promise<void> => {
     return;
   }
   redeemId.value = "";
+  if (storageMode.value === "local" && !(await finishLocalOperation())) return;
   playRedeem();
   view.value = "book";
   await nextTick();
@@ -283,8 +303,36 @@ const confirmRedeem = async (): Promise<void> => {
       <h2>暂时无法打开存档</h2>
       <p class="err">{{ lastError }}</p>
       <button class="btn" @click="retryInitialize">重试打开</button>
+      <button
+        v-if="storageMode === 'local'"
+        class="btn secondary"
+        @click="setStorageMode('cloud')"
+      >
+        改用原云端模式
+      </button>
+      <template v-if="hasBookConflict">
+        <button class="btn secondary" @click="exportPendingChanges">
+          导出待保存修改
+        </button>
+        <button class="btn secondary" @click="reopenAfterConflict">
+          放弃待保存修改并重新读取
+        </button>
+      </template>
     </div>
     <template v-else>
+      <div
+        v-if="storageMode === 'local' && hasUnmergedBranches"
+        class="save-error"
+        role="status"
+      >
+        <span
+          >部分流水来自未合并的分支，或尚未同步完整。这些流水不计入当前余额。</span
+        >
+        <button class="chip" @click="exportPendingChanges">
+          导出未合并记录
+        </button>
+        <button class="chip" @click="retryInitialize">重新读取</button>
+      </div>
       <div
         v-if="saveStatus.state === 'error'"
         :inert="rewardOpen || !!redeemWish"
@@ -292,7 +340,15 @@ const confirmRedeem = async (): Promise<void> => {
         role="alert"
       >
         <span>{{ saveStatus.error }}</span>
-        <button class="chip" @click="retryPersist">重试保存</button>
+        <template v-if="hasBookConflict">
+          <button class="chip" @click="exportPendingChanges">
+            导出待保存修改
+          </button>
+          <button class="chip" @click="reopenAfterConflict">
+            放弃待保存修改并重新读取
+          </button>
+        </template>
+        <button v-else class="chip" @click="retryPersist">重试保存</button>
       </div>
       <CoverPage
         :inert="rewardOpen || !!redeemWish"

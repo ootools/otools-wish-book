@@ -125,7 +125,7 @@ const eventOf = (
     note,
   };
 };
-export function normalizeState(value: unknown): BookState {
+export function normalizeState(value: unknown, nextId = makeId): BookState {
   if (!value || typeof value !== "object") return defaultState();
   const source = value as Partial<BookState>;
   if (Number(source.schemaVersion) > SCHEMA_VERSION)
@@ -141,11 +141,11 @@ export function normalizeState(value: unknown): BookState {
   )
     .filter((c) => c && typeof c.id === "string")
     .map((raw) => {
-      let id = raw.id || makeId();
-      if (childIds.has(id)) id = makeId();
+      let id = raw.id || nextId();
+      if (childIds.has(id)) id = nextId();
       childIds.add(id);
       const pageIds = new Set<string>();
-      const importId = makeId();
+      const importId = nextId();
       const pages = (
         Array.isArray(raw.pages) && raw.pages.length
           ? raw.pages
@@ -155,7 +155,7 @@ export function normalizeState(value: unknown): BookState {
           p && "id" in p && typeof p.id === "string" && p.id
             ? p.id
             : `page-${index + 1}`;
-        if (pageIds.has(pageId)) pageId = makeId();
+        if (pageIds.has(pageId)) pageId = nextId();
         pageIds.add(pageId);
         const page = makePage(index);
         page.id = pageId;
@@ -168,7 +168,7 @@ export function normalizeState(value: unknown): BookState {
           const slot: StarSlot = {
             state: s.state,
             type: isStickerType(s.type) ? s.type : "yellow",
-            stickerId: s.stickerId || makeId(),
+            stickerId: s.stickerId || nextId(),
             sourceEventId: s.sourceEventId || importId,
           };
           if (typeof s.note === "string") slot.note = s.note;
@@ -209,7 +209,13 @@ export function normalizeState(value: unknown): BookState {
       }
       return child;
     });
-  if (!children.length) children.push(...defaultState().children);
+  if (!children.length) {
+    const fallback = defaultState().children[0];
+    fallback.pages.forEach((page) => {
+      page.id = nextId();
+    });
+    children.push(fallback);
+  }
   const wishes = (Array.isArray(source.wishes) ? source.wishes : [])
     .filter((w) => w && typeof w.id === "string")
     .map((w) => {

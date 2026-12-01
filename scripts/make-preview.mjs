@@ -27,7 +27,23 @@ const mock = `<script>
   let loggedIn = params.get('login') !== '0';
   let expireOnce = params.get('expire') === '1';
   window.otools = {
-    apiVersion: 6,
+    apiVersion: 12,
+    data: {
+      async list({type, limit, cursor}) {
+        const rows = (localStore.get('data:' + type) || []).sort((a,b)=>a.id.localeCompare(b.id));
+        const offset = Number(cursor) || 0;
+        return {items:rows.slice(offset, offset + limit), next:offset + limit < rows.length ? String(offset + limit) : null};
+      },
+      async get({type, id}) { return (localStore.get('data:' + type) || []).find(row=>row.id===id) || null; },
+      async put({type, id, expectedRevision, data}) {
+        const rows = localStore.get('data:' + type) || [];
+        const old = rows.find(row=>row.id===id);
+        if ((old?.revision || 0) !== expectedRevision) throw {code:'conflict'};
+        const result = {id, revision:expectedRevision+1, deleted:false, data};
+        localStore.set('data:' + type, [...rows.filter(row=>row.id!==id), result]);
+        return result;
+      },
+    },
     async fetchUserServerTemporaryToken() {
       if (!loggedIn) {
         const error = new Error('请先登录 OTools 账号');
