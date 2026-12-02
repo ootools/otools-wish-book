@@ -1,12 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, nextTick } from "vue";
+import { computed, ref } from "vue";
 import { state } from "../store";
-import type {
-  RewardPayload,
-  StickerType,
-  RewardRule,
-  OperationTarget,
-} from "../types";
+import type { RewardPayload, StickerType, OperationTarget } from "../types";
 import { MAX_OPERATION_COUNT } from "../types";
 import { planStarOperation, availableByType } from "../model";
 import StickerPicker from "./StickerPicker.vue";
@@ -23,8 +18,7 @@ const emit = defineEmits<{
 const type = ref<StickerType>("yellow"),
   count = ref(1),
   note = ref(""),
-  ruleId = ref(""),
-  search = ref("");
+  ruleId = ref("");
 const isDeduct = computed(() => props.mode === "deduct");
 const child = computed(() =>
   state.value.children.find((c) => c.id === props.target.childId),
@@ -45,26 +39,18 @@ const plan = computed(() =>
   ),
 );
 const quantityInput = ref<HTMLInputElement | null>(null);
-const custom = ref(false);
-async function customize() {
-  custom.value = true;
-  await nextTick();
-  quantityInput.value?.focus();
-  quantityInput.value?.select();
-}
-function presetCount(n: number) {
-  custom.value = false;
-  count.value = n;
-}
-const rules = computed(() =>
-  state.value.rules.filter((r) => r.enabled && r.name.includes(search.value)),
-);
-function apply(r: RewardRule) {
+const rules = computed(() => state.value.rules.filter((r) => r.enabled));
+function applyRule(id: string) {
+  ruleId.value = id;
+  const r = rules.value.find((item) => item.id === id);
+  if (!r) return;
   type.value = r.type;
   count.value = r.count;
   note.value = r.name;
-  ruleId.value = r.id;
-  custom.value = ![1, 3, 5].includes(r.count);
+}
+function pickCount(n: number) {
+  count.value = n;
+  quantityInput.value?.focus();
 }
 function submit() {
   if (!plan.value.ok) return;
@@ -97,61 +83,46 @@ function submit() {
       </p>
       <StickerPicker v-model="type" />
       <div v-if="!isDeduct" class="field">
-        <label>预设加星规则</label
-        ><input
-          v-model="search"
-          placeholder="搜索规则"
-          aria-label="搜索加星规则"
-        />
-        <div class="chips rule-choices">
-          <button
-            v-for="r in rules"
-            :key="r.id"
-            class="chip"
-            :class="{ active: ruleId === r.id }"
-            @click="apply(r)"
-          >
-            {{ r.name }} · {{ stickerLabel(r.type) }} × {{ r.count }}</button
-          ><span v-if="!rules.length" class="hint"
-            >没有匹配的启用规则，可在「规则」页面管理。</span
-          >
-        </div>
+        <label for="reward-rule">预设加星规则</label
+        ><select
+          id="reward-rule"
+          :value="ruleId"
+          @change="applyRule(($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">手动填写</option>
+          <option v-for="r in rules" :key="r.id" :value="r.id">
+            {{ r.name }} · {{ stickerLabel(r.type) }} × {{ r.count }}
+          </option></select
+        ><span v-if="!rules.length" class="hint"
+          >没有启用的规则，可在「规则」页面管理。</span
+        >
       </div>
       <div class="field">
         <label for="reward-count"
-          >{{ custom ? "自定义数量" : "数量" }}（1–{{
-            MAX_OPERATION_COUNT
-          }}
-          颗）</label
-        ><input
-          id="reward-count"
-          ref="quantityInput"
-          step="1"
-          @input="custom = true"
-          v-model.number="count"
-          type="number"
-          min="1"
-          :max="MAX_OPERATION_COUNT"
-        />
-        <div class="chips">
-          <button
-            v-for="n in [1, 3, 5]"
-            :key="n"
-            class="chip"
-            :aria-pressed="!custom && count === n"
-            :class="{ active: !custom && count === n }"
-            @click="presetCount(n)"
-          >
-            {{ n }} 颗
-          </button>
-          <button
-            class="chip"
-            :class="{ active: custom }"
-            :aria-pressed="custom"
-            @click="customize"
-          >
-            自定义
-          </button>
+          >数量（1–{{ MAX_OPERATION_COUNT }} 颗）</label
+        >
+        <div class="count-row">
+          <input
+            id="reward-count"
+            ref="quantityInput"
+            step="1"
+            v-model.number="count"
+            type="number"
+            min="1"
+            :max="MAX_OPERATION_COUNT"
+          />
+          <div class="count-quick">
+            <button
+              v-for="n in [1, 3, 5]"
+              :key="n"
+              class="chip"
+              :class="{ active: count === n }"
+              :aria-pressed="count === n"
+              @click="pickCount(n)"
+            >
+              {{ n }} 颗
+            </button>
+          </div>
         </div>
       </div>
       <div class="field">

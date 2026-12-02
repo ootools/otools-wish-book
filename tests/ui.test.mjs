@@ -236,6 +236,15 @@ async function input(selector, value) {
   el.dispatchEvent(new win.Event("change", { bubbles: true }));
   await tick();
 }
+async function selectRule(text, scope = document) {
+  const el = scope.querySelector("#reward-rule");
+  assert.ok(el, "rule select exists");
+  const option = [...el.options].find((o) => o.textContent.trim() === text);
+  assert.ok(option, `missing rule option ${text}`);
+  el.value = option.value;
+  el.dispatchEvent(new win.Event("change", { bubbles: true }));
+  await tick();
+}
 const app = createApp(App);
 document.body.innerHTML = '<div id="app"></div>';
 app.mount("#app");
@@ -406,7 +415,7 @@ test("rules apply quantity and color, snapshots survive edits, day/week/month ch
   await navigate("存折");
   await click("第 3 页");
   await click("＋ 奖励星星");
-  await click("运动半小时 · 绿色星 × 4");
+  await selectRule("运动半小时 · 绿色星 × 4");
   const beforeAudio = audioProbe.nodes.length;
   await click("贴上星星");
   assert.equal(
@@ -698,8 +707,10 @@ test("custom batch reward previews new pages and receipt navigation never reward
     await tick();
     await navigate("存折");
     await click("＋ 奖励星星");
-    await click("自定义", document.querySelector("[role=dialog]"));
-    assert.equal(document.activeElement.id, "reward-count");
+    assert.ok(
+      document.querySelector("#reward-count"),
+      "count input is directly editable",
+    );
     await input("#reward-count", 100);
     const preview = document.querySelector('[aria-label="跨页操作预览"]');
     assert.ok(preview);
@@ -748,7 +759,6 @@ test("custom batch deduction previews pages, preserves empty pages and blocks in
     await navigate("存折");
     await click("－ 扣除星星");
     await click("蓝色星", document.querySelector("[role=dialog]"));
-    await click("自定义");
     await input("#reward-count", 70);
     const preview = document.querySelector('[aria-label="跨页操作预览"]');
     assert.match(preview.textContent, /第 4 页/);
@@ -820,7 +830,7 @@ test("full starting pages jump to the first affected page and obsolete receipts 
     await click("保存规则");
     await navigate("存折");
     await click("＋ 奖励星星");
-    await click("整月进步 · 黄色星 × 70");
+    await selectRule("整月进步 · 黄色星 × 70");
     assert.equal(document.querySelector("#reward-count").value, "70");
     assert.match(
       document.querySelector('[aria-label="跨页操作预览"]').textContent,
