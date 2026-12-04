@@ -199,14 +199,19 @@ svg { display: block; }
 .account-row span:first-child { color: var(--text-2); }
 .child-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .child-tab {
-  min-height: 42px; padding: 0 12px;
-  display: flex; align-items: center; gap: 7px;
+  min-height: 48px; padding: 0 14px;
+  display: flex; align-items: center; gap: 8px;
   border-radius: 12px; background: #fff;
   border: 1.5px solid var(--pink-line);
   font-size: 12px; font-weight: 800;
 }
 .child-tab.active { background: var(--pink-cover); color: #fff; border-color: var(--pink-cover-d); }
-.child-tab > .av.child-avatar-image { width: 26px; height: 26px; flex: none; border-radius: 8px; }
+.child-tab > .av.child-avatar-image { width: 34px; height: 34px; flex: none; border-radius: 10px; }
+.child-tab > svg.av {
+  width: 34px; height: 34px; flex: none;
+  border-radius: 10px; color: var(--pink-cover-d);
+}
+.child-tab.active > svg.av { color: #fff; }
 .child-tab .star-mini { display: flex; align-items: center; gap: 2px; font-size: 11px; }
 .child-tab .star-mini svg { width: 14px; height: 14px; }
 

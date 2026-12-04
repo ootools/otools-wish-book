@@ -170,7 +170,11 @@ function speak() {
   <div class="page book-page">
     <div class="page-head">
       <div class="avatar">
-        <ChildAvatar :preset="activeChild.avatar" :photo="activeChild.avatarPhoto" />
+        <ChildAvatar
+          :preset="activeChild.avatar"
+          :photo="activeChild.avatarPhoto"
+          zoomable
+        />
       </div>
       <div>
         <div class="page-title-row">

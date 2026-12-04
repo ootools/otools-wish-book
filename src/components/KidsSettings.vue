@@ -162,7 +162,11 @@ async function save() {
         :class="{ active: child.id === state.activeId }"
       >
         <div class="kid-avatar">
-          <ChildAvatar :preset="child.avatar" :photo="child.avatarPhoto" />
+          <ChildAvatar
+            :preset="child.avatar"
+            :photo="child.avatarPhoto"
+            zoomable
+          />
         </div>
         <div class="kid-meta">
           <strong>{{ child.name }}</strong>

@@ -1207,6 +1207,53 @@ test("local child photo stays offline, survives reload and can be replaced by a 
   assert.equal(store.activeChild.value.avatarPhoto, undefined);
   assert.equal(store.activeChild.value.avatar, "av-anan");
 });
+test("inner-page avatar opens a large preview; cover avatar stays a child switcher", async () => {
+  await navigate("存折");
+  const avatar = document.querySelector(
+    ".book-page .page-head .avatar .child-avatar-image",
+  );
+  assert.ok(avatar, "book-page avatar exists");
+  assert.equal(avatar.getAttribute("role"), "button");
+  avatar.click();
+  await tick();
+  const lightbox = document.querySelector(".avatar-lightbox");
+  assert.ok(lightbox, "avatar lightbox opens");
+  assert.ok(lightbox.querySelector("img, svg"), "preview shows the artwork");
+  assert.equal(
+    lightbox.querySelector("img")?.getAttribute("src"),
+    document
+      .querySelector(".book-page .page-head .avatar img")
+      ?.getAttribute("src"),
+  );
+  const esc = new win.Event("keydown", { bubbles: true });
+  Object.defineProperty(esc, "key", { value: "Escape" });
+  win.dispatchEvent(esc);
+  await tick();
+  assert.equal(document.querySelector(".avatar-lightbox"), null, "Esc closes");
+
+  avatar.click();
+  await tick();
+  document.querySelector(".avatar-lightbox")?.click();
+  await tick();
+  assert.equal(
+    document.querySelector(".avatar-lightbox"),
+    null,
+    "backdrop closes",
+  );
+
+  await click("‹ 封面");
+  const coverAvatar = document.querySelector(
+    ".cover-page .child-tab .child-avatar-image",
+  );
+  assert.ok(coverAvatar, "cover avatar exists");
+  coverAvatar.click();
+  await tick();
+  assert.equal(
+    document.querySelector(".avatar-lightbox"),
+    null,
+    "cover avatar does not zoom (click switches child)",
+  );
+});
 test("cloud photo uploads with token refresh and writes only a host-upload URL to the book", async () => {
   await store.setStorageMode("cloud");
   const child = store.activeChild.value;
