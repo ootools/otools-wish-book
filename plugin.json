@@ -5,7 +5,7 @@
   "displayNameCN": "心愿存折",
   "developerName": "OTools",
   "summary": "心愿存折：八种贴纸、八色彩色星与金银钻石星、逐颗金币音效、组合跨页兑换、预设加星规则、历史追溯、成长统计、A4 奖状及本地语音播报，支持本机和云端存档。",
-  "version": "0.1.9",
+  "version": "0.2.0",
   "minOtoolsVersion": "0.9.8",
   "entry": "dist/index.html",
   "devUrl": "http://127.0.0.1:6592",
