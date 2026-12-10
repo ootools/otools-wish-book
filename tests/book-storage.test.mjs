@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { defaultBook } from "../src/ledger.ts";
+import { defaultBook, seedRows } from "../src/ledger.ts";
 import { rewardStars, redeemWish } from "../src/model.ts";
 import {
   createBookStorage,
@@ -330,4 +330,111 @@ test("a host sync resolving the predecessor during put cannot clear a detached d
     (await h.create().readCommitted()).history.map((e) => e.note),
     ["reward-2"],
   );
+});
+
+test("a throwing image import keeps the local avatar and still completes migration", async () => {
+  const h = fixture();
+  const source = defaultBook();
+  const local = { kind: "local", dataUrl: "data:image/jpeg;base64,/9j/2Q==" };
+  source.children[0].avatarPhoto = { ...local };
+  const images = () => ({
+    async importImage() {
+      throw new Error("host attachment API unavailable");
+    },
+    async getUrl() {
+      return "";
+    },
+  });
+  const store = createBookStorage({
+    data: () => h.api,
+    images,
+    legacy: async () => source,
+    journal: { get: () => null, set() {}, clear() {} },
+    avatarImportTimeoutMs: 30,
+  });
+  const book = await store.open();
+  assert.deepEqual(book.children[0].avatarPhoto, local);
+  const seeds = h.calls.filter(
+    (x) => x.type === BOOK_TYPE && x.data.kind.startsWith("seed-"),
+  );
+  assert.equal(seeds.length, 8 + 3, "all seeds land despite the failed avatar");
+});
+
+test("a hanging image import times out, keeps the local avatar and still completes migration", async () => {
+  const h = fixture();
+  const source = defaultBook();
+  const local = { kind: "local", dataUrl: "data:image/jpeg;base64,/9j/2Q==" };
+  source.children[0].avatarPhoto = { ...local };
+  const images = () => ({
+    async importImage() {
+      return new Promise(() => {}); // never settles
+    },
+    async getUrl() {
+      return "";
+    },
+  });
+  const store = createBookStorage({
+    data: () => h.api,
+    images,
+    legacy: async () => source,
+    journal: { get: () => null, set() {}, clear() {} },
+    avatarImportTimeoutMs: 30,
+  });
+  const book = await store.open();
+  assert.deepEqual(book.children[0].avatarPhoto, local);
+  const seeds = h.calls.filter(
+    (x) => x.type === BOOK_TYPE && x.data.kind.startsWith("seed-"),
+  );
+  assert.equal(seeds.length, 8 + 3, "all seeds land despite the hung avatar");
+});
+
+test("a half-imported 0.2.0 state (seal + bare avatar row, no seeds) recovers on reopen", async () => {
+  const h = fixture();
+  const source = defaultBook();
+  const local = { kind: "local", dataUrl: "data:image/jpeg;base64,/9j/2Q==" };
+  source.children[0].avatarPhoto = { ...local };
+  const { createHash } = await import("node:crypto");
+  const hash = createHash("sha256")
+    .update(JSON.stringify(source))
+    .digest("hex")
+    .slice(0, 32);
+  const epoch = `m-${hash}`;
+  // 复刻 0.2.0 卡死时留下的半成品：SEAL(count=8+3) + 一条无 attachment 的
+  // 头像占位记录，seed 一条未写。
+  const bareAvatarId = `${epoch}:avatar:${"a".repeat(64)}`;
+  h.rows.set(`${BOOK_TYPE}:legacy-import-v1`, {
+    type: BOOK_TYPE,
+    id: "legacy-import-v1",
+    revision: 1,
+    deleted: false,
+    data: { v: 1, epoch, kind: "import", count: 8 + 3 },
+  });
+  h.rows.set(`${BOOK_TYPE}:${bareAvatarId}`, {
+    type: BOOK_TYPE,
+    id: bareAvatarId,
+    revision: 1,
+    deleted: false,
+    data: { v: 1, epoch, kind: "avatar" },
+  });
+  const images = () => ({
+    async importImage() {
+      return new Promise(() => {});
+    },
+    async getUrl() {
+      return "";
+    },
+  });
+  const store = createBookStorage({
+    data: () => h.api,
+    images,
+    legacy: async () => source,
+    journal: { get: () => null, set() {}, clear() {} },
+    avatarImportTimeoutMs: 30,
+  });
+  const book = await store.open();
+  assert.deepEqual(book.children[0].avatarPhoto, local);
+  const seeds = h.calls.filter(
+    (x) => x.type === BOOK_TYPE && x.data.kind.startsWith("seed-"),
+  );
+  assert.equal(seeds.length, 8 + 3, "reopen fills the missing seeds");
 });

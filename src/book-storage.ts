@@ -68,8 +68,20 @@ interface Recovery {
 }
 const POS = "position";
 const LIMIT = 1_000_000; // headroom for host resource envelope
+// 宿主图片附件导入若挂起，不能让单张头像卡死整本迁移。超时后保留原
+// local dataUrl：本机模式可直接显示，附件化留到用户下次换头像时再做。
+const AVATAR_IMPORT_TIMEOUT_MS = 8000;
 const message = (e: unknown) =>
   e && typeof e === "object" && "code" in e ? e.code : undefined;
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("头像导入超时")), ms);
+  });
+  return Promise.race([promise, deadline]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
 function checkSize(id: string, data: unknown) {
   if (new TextEncoder().encode(JSON.stringify({ id, data })).length > LIMIT)
     throw new Error(
@@ -168,6 +180,8 @@ export function createBookStorage(io: {
   images?: () => ImageBridge;
   legacy: () => Promise<unknown>;
   journal: Recovery;
+  /** 头像附件导入超时（毫秒）；默认 8 秒。测试可缩短以免挂起用例久等。 */
+  avatarImportTimeoutMs?: number;
 }) {
   let epoch = DEFAULT_EPOCH;
   let rows: Row[] = [];
@@ -309,11 +323,20 @@ export function createBookStorage(io: {
       data: { v: 1, epoch: importEpoch, kind: "import", count: initial.length },
     });
     for (const child of legacy.children) {
-      if (child.avatarPhoto?.kind === "local")
-        child.avatarPhoto = {
-          kind: "attachment",
-          id: await prepareAvatar(child.avatarPhoto.dataUrl, importEpoch),
-        };
+      if (child.avatarPhoto?.kind === "local") {
+        const local = child.avatarPhoto;
+        try {
+          const id = await withTimeout(
+            prepareAvatar(local.dataUrl, importEpoch),
+            io.avatarImportTimeoutMs ?? AVATAR_IMPORT_TIMEOUT_MS,
+          );
+          child.avatarPhoto = { kind: "attachment", id };
+        } catch {
+          // 附件导入失败或挂起：保留旧 local 头像，迁移继续。原 dataUrl
+          // 仍在这条 seed 里，本机模式照常显示，不会丢头像。
+          child.avatarPhoto = local;
+        }
+      }
     }
     const seeds = seedRows(legacy, importEpoch);
     if (
