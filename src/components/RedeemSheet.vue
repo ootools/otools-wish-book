@@ -22,7 +22,7 @@ const ready = computed(
     <section class="sheet" role="dialog" aria-label="兑换心愿确认">
       <h3>兑现一个小心愿</h3>
       <p class="hint">
-        将从 {{ childName }} 的整本存折按页顺序兑换，不使用其他孩子的贴纸。
+        将从 {{ childName }} 的整本存折末页末槽往前兑换所需颜色，不使用其他孩子的贴纸；兑换后整本自动往前排齐。
       </p>
       <div class="ticket">
         <h4>{{ wish.name }}</h4>

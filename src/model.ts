@@ -269,6 +269,58 @@ const fail = (error: string): OperationResult => ({
   items: [],
   error,
 });
+export interface SlotPosition {
+  pageId: string;
+  pageTitle: string;
+  pageIndex: number;
+  slotIndex: number;
+}
+/**
+ * 整本跨页紧凑：所有非空槽（普通星、已兑换星、各颜色）按页序+槽序前移，
+ * 空槽集中到末尾页。移动整个 StarSlot 对象，保留 stickerId/sourceEventId/note/at，
+ * 因此日志追溯不受影响。返回按 stickerId 索引的新位置，用于同步回执/动画坐标。
+ */
+export function compactBook(child: Child): Map<string, SlotPosition> {
+  const filled: StarSlot[] = [];
+  for (const page of child.pages)
+    for (const slot of page.slots)
+      if (slot.state !== "empty") filled.push(slot);
+  const positions = new Map<string, SlotPosition>();
+  let cursor = 0;
+  for (let pageIndex = 0; pageIndex < child.pages.length; pageIndex++) {
+    const page = child.pages[pageIndex];
+    for (let i = 0; i < page.slots.length; i++) {
+      if (cursor < filled.length) {
+        const slot = filled[cursor++];
+        page.slots[i] = slot;
+        if (slot.stickerId)
+          positions.set(slot.stickerId, {
+            pageId: page.id,
+            pageTitle: page.title,
+            pageIndex,
+            slotIndex: i,
+          });
+      } else {
+        page.slots[i] = { state: "empty" };
+      }
+    }
+  }
+  return positions;
+}
+/** 把被挪动星星的回执坐标更新到紧凑后的真实位置；已不在存折上的星保持原位。 */
+const relocateItems = (
+  items: StickerItem[],
+  positions: Map<string, SlotPosition>,
+): void => {
+  for (const item of items) {
+    const pos = item.stickerId ? positions.get(item.stickerId) : undefined;
+    if (pos) {
+      item.pageId = pos.pageId;
+      item.pageTitle = pos.pageTitle;
+      item.slotIndex = pos.slotIndex;
+    }
+  }
+};
 /** Pure allocation preview, shared by the dialog and atomic commit. */
 export function planStarOperation(
   state: BookState,
@@ -293,23 +345,28 @@ export function planStarOperation(
     return reject(`请选择 1–${MAX_OPERATION_COUNT} 的整数数量及有效贴纸类型`);
   const pages: OperationPagePlan[] = [];
   let remaining = payload.count;
-  const order = [...child.pages.keys()]
-    .slice(start)
-    .concat([...child.pages.keys()].slice(0, start));
+  const allPages = [...child.pages.keys()];
+  // 奖励：从当前页起跨页填槽；扣除：严格从后往前（末页末槽 → 首页首槽）。
+  const order =
+    action === "deduct"
+      ? allPages.reverse()
+      : allPages.slice(start).concat(allPages.slice(0, start));
   for (const index of order) {
     if (!remaining) break;
     const page = child.pages[index];
-    const indexes = page.slots
-      .flatMap((slot, i) =>
-        (
-          action === "reward"
-            ? slot.state === "empty"
-            : slot.state === "star" && (slot.type || "yellow") === payload.type
-        )
-          ? [i]
-          : [],
+    const matched = page.slots.flatMap((slot, i) =>
+      (
+        action === "reward"
+          ? slot.state === "empty"
+          : slot.state === "star" && (slot.type || "yellow") === payload.type
       )
-      .slice(0, remaining);
+        ? [i]
+        : [],
+    );
+    const indexes =
+      action === "deduct"
+        ? matched.reverse().slice(0, remaining)
+        : matched.slice(0, remaining);
     if (indexes.length)
       pages.push({
         pageId: page.id,
@@ -370,6 +427,8 @@ function transact(
       if (action === "deduct") page.slots[index] = { state: "empty" };
     }
   }
+  // 扣除后整本紧凑，消除中间空洞；被扣星已不在存折上，日志保留其原始坐标。
+  if (action === "deduct") compactBook(child);
   const event = eventOf(child, action, items, payload.note, now, id);
   const rule = state.rules.find((r) => r.id === payload.ruleId);
   if (action === "reward" && rule) event.rule = clone(rule);
@@ -406,14 +465,17 @@ export function redeemWish(
     return fail("当前孩子整本存折的指定类型贴纸不足");
   const remaining = { ...need };
   const items: StickerItem[] = [];
-  for (const p of child.pages)
-    p.slots.forEach((s, i) => {
+  // 兑换扣星也严格从后往前：末页末槽 → 首页首槽，不改动页面原顺序。
+  for (const p of [...child.pages].reverse()) {
+    for (const i of [...p.slots.keys()].reverse()) {
+      const s = p.slots[i];
       const type = s.type || "yellow";
       if (s.state === "star" && (remaining[type] || 0) > 0) {
         items.push(itemOf(p, i));
         remaining[type]!--;
       }
-    });
+    }
+  }
   const event = eventOf(child, "redeem", items, `兑换：${wish.name}`, now);
   event.wish = clone(wish);
   items.forEach((i) => {
